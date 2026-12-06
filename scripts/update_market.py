@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""指数の日足を取得し、DD/FTD/ストールを判定して site/data/market.json を作る。
+
+実行: python scripts/update_market.py
+失敗時は終了コード1で止まる（GitHub Actionsが失敗メールを送る）。古いデータのまま公開しないための仕様。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rules import analyze, merge_rules  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+MIN_ROWS = 400
+MAX_STALE_DAYS = 6  # 3連休＋予備。これより古い最終日なら取得失敗とみなす
+
+
+def normalize(raw: pd.DataFrame) -> pd.DataFrame:
+    df = raw.reset_index()
+    date_col = df.columns[0]
+    out = pd.DataFrame(
+        {
+            "date": pd.to_datetime(df[date_col]).dt.strftime("%Y-%m-%d"),
+            "open": df["Open"],
+            "high": df["High"],
+            "low": df["Low"],
+            "close": df["Close"],
+            "volume": df["Volume"],
+        }
+    )
+    out = out.dropna(subset=["open", "high", "low", "close", "volume"])
+    out = out[out["volume"] > 0]
+    out = out.drop_duplicates(subset="date", keep="last").sort_values("date").reset_index(drop=True)
+    return out
+
+
+def fetch_history(symbol: str, years: int, retries: int = 3) -> pd.DataFrame:
+    import yfinance as yf  # 取得時だけ読み込む（テストでは不要）
+
+    last_err: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            raw = yf.Ticker(symbol).history(period=f"{years}y", interval="1d", auto_adjust=False)
+            if raw is not None and len(raw) > 0:
+                return normalize(raw)
+            last_err = RuntimeError("空のデータが返ってきた")
+        except Exception as e:  # noqa: BLE001 - 取得系の例外は種類が多いので全て再試行する
+            last_err = e
+        print(f"[retry {attempt}/{retries}] {symbol}: {last_err}", file=sys.stderr)
+        time.sleep(5 * attempt)
+    raise RuntimeError(f"{symbol}: 取得に失敗した（{last_err}）")
+
+
+def drop_unfinished_bar(df: pd.DataFrame, now_utc: datetime) -> pd.DataFrame:
+    """場中に実行された場合、その日の途中の足は使わない（確定した終値だけで判定する）。"""
+    et = now_utc.astimezone(ZoneInfo("America/New_York"))
+    if df.iloc[-1]["date"] == et.strftime("%Y-%m-%d") and (et.hour, et.minute) < (16, 30):
+        return df.iloc[:-1].reset_index(drop=True)
+    return df
+
+
+def validate(name: str, df: pd.DataFrame, now_utc: datetime) -> None:
+    if len(df) < MIN_ROWS:
+        raise RuntimeError(f"{name}: データが{len(df)}本しかない（{MIN_ROWS}本以上必要）")
+    last = datetime.strptime(df.iloc[-1]["date"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    age = (now_utc - last).days
+    if age > MAX_STALE_DAYS:
+        raise RuntimeError(f"{name}: 最終日が{df.iloc[-1]['date']}で{age}日前のまま。取得元が止まっている可能性")
+
+
+def build_payload(frames: dict[str, pd.DataFrame], cfg: dict, now_utc: datetime) -> dict:
+    rules = merge_rules(cfg.get("rules"))
+    display = int(cfg.get("display_sessions", 260))
+    indices = []
+    for spec in cfg["indices"]:
+        result = analyze(frames[spec["key"]], rules, display_sessions=display)
+        indices.append({"key": spec["key"], "name": spec["name"], "symbol": spec["symbol"], **result})
+    return {
+        "schema": 1,
+        "generated_at": now_utc.isoformat(timespec="seconds"),
+        "asof": max(i["summary"]["date"] for i in indices),
+        "rules": rules,
+        "indices": indices,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", default=str(ROOT / "config.json"))
+    parser.add_argument("--out", default=str(ROOT / "site" / "data" / "market.json"))
+    args = parser.parse_args()
+
+    cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    now_utc = datetime.now(timezone.utc)
+
+    frames: dict[str, pd.DataFrame] = {}
+    for spec in cfg["indices"]:
+        df = fetch_history(spec["symbol"], int(cfg.get("history_years", 5)))
+        df = drop_unfinished_bar(df, now_utc)
+        validate(spec["name"], df, now_utc)
+        frames[spec["key"]] = df
+        print(f"{spec['name']}: {len(df)}本 最終日 {df.iloc[-1]['date']}")
+
+    payload = build_payload(frames, cfg, now_utc)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    for i in payload["indices"]:
+        s = i["summary"]
+        print(f"{i['name']}: {s['date']} {s['label']} / DD {s['dd_count']} ストール {s['stall_count']} / {s['reason']}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:  # noqa: BLE001
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
