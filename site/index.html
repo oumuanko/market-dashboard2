@@ -51,20 +51,18 @@ h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: .02em; }
 .band .why { margin: 2px 0 0; color: var(--text); font-size: 14px; }
 
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
-.stat { background: var(--panel-2); border-radius: 8px; padding: 8px 12px; }
+.stat { background: var(--panel-2); border-radius: 8px; padding: 8px 12px; min-width: 0; }
 .stat .k { color: var(--sub); font-size: 12px; }
 .stat .v { font-size: 20px; font-weight: 700; line-height: 1.3; }
 .stat .v small { font-size: 12px; font-weight: 400; color: var(--sub); margin-left: 4px; }
 .stat .v small.blk { display: block; margin: 0; line-height: 1.4; }
-@media (max-width: 480px) { .stat .v { font-size: 17px; } }
+@media (max-width: 480px) { .stat .v { font-size: 17px; } .stat { padding: 8px; } }
 
 .block-title { margin: 14px 0 6px; font-size: 13px; color: var(--sub); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .strip { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 3px; }
 .cell { height: 24px; border-radius: 3px; background: var(--cell); }
 .cell.dd { background: var(--red); }
 .cell.dd.off { background: transparent; box-shadow: inset 0 0 0 2px var(--red); opacity: .6; }
-.cell.st { background: var(--yellow); }
-.cell.st.off { background: transparent; box-shadow: inset 0 0 0 2px var(--yellow); opacity: .6; }
 .cell.ft { background: var(--blue); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; color: var(--sub); font-size: 12px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
@@ -73,24 +71,25 @@ h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: .02em; }
 .ranges button { font: inherit; font-size: 12px; color: var(--sub); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
 .ranges button[aria-pressed="true"] { color: var(--text); border-color: var(--sub); }
 .ranges button:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.chart { height: 360px; width: 100%; }
+.hover { min-height: 22px; font-size: 13px; color: var(--sub); margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 0 14px; align-items: center; }
+.hover b { color: var(--text); font-weight: 600; }
+.hover .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.chart { height: 430px; width: 100%; }
+@media (max-width: 600px) { .chart { height: 380px; } }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--sub); margin: 4px 0 0; }
 .chart-legend i { display: inline-block; width: 14px; height: 2px; margin-right: 5px; vertical-align: 3px; }
-
-.timeline { display: flex; height: 12px; border-radius: 3px; overflow: hidden; }
-.timeline div { flex: 1 1 0; min-width: 0; }
-.timeline .b { background: var(--blue); } .timeline .y { background: var(--yellow); } .timeline .r { background: var(--red); }
+.chart-legend i.sq { width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 5px 6px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
-th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+th:first-child, td:first-child { text-align: left; }
 th { color: var(--sub); font-weight: 400; }
 .tablewrap { overflow-x: auto; }
 @media (max-width: 600px) { .hide-sm { display: none; } table { font-size: 12px; } th, td { padding: 5px 4px; } }
-ul.events li span { min-width: 0; overflow-wrap: anywhere; }
 .empty { color: var(--sub); font-size: 13px; margin: 4px 0; }
 ul.events { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 ul.events li { display: flex; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+ul.events li span { min-width: 0; overflow-wrap: anywhere; }
 ul.events time { color: var(--sub); flex: 0 0 auto; }
 
 details.rules { margin-top: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
@@ -99,6 +98,7 @@ details.rules ul { margin: 10px 0 0; padding-left: 20px; color: var(--text); fon
 details.rules li { margin: 6px 0; }
 details.rules p { color: var(--sub); font-size: 13px; margin: 10px 0 0; }
 footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
+footer p { margin: 0 0 6px; }
 </style>
 </head>
 <body>
@@ -109,8 +109,12 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
   </header>
   <div id="stale" class="stale" hidden></div>
   <main id="app" class="grid"></main>
-  <details class="rules" id="rules"><summary>判定ルール（暫定）</summary><div id="rules-body"></div></details>
-  <footer>終値ベースの自動判定。毎営業日の米国市場引け後に更新される。投資判断は自分で行うこと。</footer>
+  <details class="rules" id="rules"><summary>判定ルール（moomoo版の式をそのまま移植）</summary><div id="rules-body"></div></details>
+  <footer>
+    <p>終値ベースの自動判定。毎営業日の米国市場引け後に更新される。投資判断は自分で行うこと。</p>
+    <p>チャート描画：<a href="https://www.tradingview.com/" rel="noopener" style="color:inherit">TradingView</a> Lightweight Charts™（Apache License 2.0）</p>
+    <p id="probe" hidden></p>
+  </footer>
 </div>
 
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
@@ -120,6 +124,7 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
   var LW = window.LightweightCharts;
   var COLORS = { blue: "#4f9cff", yellow: "#f4c247", red: "#f0605d" };
   var CODE = { b: "blue", y: "yellow", r: "red" };
+  var NAME = { b: "青", y: "黄", r: "赤" };
   var LINES = [
     { key: "e", color: "#6bd3c6", width: 1, name: "21EMA" },
     { key: "m", color: "#c3a6ff", width: 1, name: "50日線" },
@@ -143,6 +148,7 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
   function fmt(n, d) { return n == null ? "–" : Number(n).toLocaleString("en-US", { minimumFractionDigits: d == null ? 2 : d, maximumFractionDigits: d == null ? 2 : d }); }
   function sgn(n, d) { return n == null ? "–" : (n > 0 ? "+" : "") + fmt(n, d == null ? 2 : d) + "%"; }
   function md(s) { return s.slice(5).replace("-", "/"); }
+  function pc(x) { return String(Number((x * 100).toFixed(2))); }
   function jst(iso) {
     try { return new Date(iso).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
     catch (e) { return iso; }
@@ -153,32 +159,25 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
   }
 
   function buildStrip(rows) {
-    var strip = h("div", { class: "strip", role: "img", "aria-label": "直近25営業日の分配日・ストール・FTD" });
-    rows.slice(-25).forEach(function (r) {
+    var last = rows.slice(-25);
+    var strip = h("div", { class: "strip", role: "img", "aria-label": "直近25営業日の分配日とFTD" });
+    last.forEach(function (r) {
       var cls = "cell";
       var note = md(r.d);
       if (r.ft) { cls += " ft"; note += " FTD"; }
       else if (r.dd) { cls += " dd" + (r.da ? "" : " off"); note += r.da ? " 分配日" : " 分配日（上昇で除外）"; }
-      else if (r.st) { cls += " st" + (r.sa ? "" : " off"); note += r.sa ? " ストール" : " ストール（上昇で除外）"; }
       strip.appendChild(h("div", { class: cls, title: note }));
     });
-    return strip;
-  }
-
-  function buildTimeline(rows) {
-    var t = h("div", { class: "timeline", role: "img", "aria-label": "判定色の推移" });
-    rows.forEach(function (r) { t.appendChild(h("div", { class: r.col, title: md(r.d) })); });
-    return t;
+    return { strip: strip, from: last[0].d, to: last[last.length - 1].d };
   }
 
   function buildTable(active) {
-    if (!active.length) return h("p", { class: "empty", text: "有効な分配日・ストールはない。" });
-    var head = h("tr", null, h("th", { text: "日付" }), h("th", { text: "種別" }), h("th", { text: "前日比" }), h("th", { text: "出来高比" }), h("th", { text: "失効まで" }), h("th", { class: "hide-sm", text: "上昇で除外する終値" }));
+    if (!active.length) return h("p", { class: "empty", text: "有効な分配日はない。" });
+    var head = h("tr", null, h("th", { text: "日付" }), h("th", { text: "前日比" }), h("th", { text: "出来高比" }), h("th", { text: "失効まで" }), h("th", { class: "hide-sm", text: "上昇で除外する終値" }));
     var body = h("tbody");
     active.forEach(function (a) {
       body.appendChild(h("tr", null,
         h("td", { text: md(a.date) }),
-        h("td", { text: a.kind === "dd" ? "分配日" : "ストール", style: "color:" + (a.kind === "dd" ? COLORS.red : COLORS.yellow) }),
         h("td", { text: sgn(a.pct) }),
         h("td", { text: sgn(a.vol_vs_prev_pct, 1) }),
         h("td", { text: "あと" + (a.sessions_left + 1) + "営業日" }),
@@ -195,37 +194,46 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
     return ul;
   }
 
-  function buildChart(host, idx) {
+  // 上段＝ローソク足・移動平均・出来高、下段＝判定色の帯。2つは同じチャートの2つの段なので時間軸が必ず一致する。
+  function buildChart(host, hoverBox, idx) {
     var rows = idx.rows;
+    var byDate = {};
+    rows.forEach(function (r) { byDate[r.d] = r; });
+
     var chart = LW.createChart(host, {
       autoSize: true,
-      layout: { background: { type: "solid", color: "transparent" }, textColor: "#9aa6b5", fontFamily: getComputedStyle(document.body).fontFamily },
+      layout: {
+        background: { type: "solid", color: "transparent" }, textColor: "#9aa6b5",
+        fontFamily: getComputedStyle(document.body).fontFamily,
+        attributionLogo: false, // 代わりにフッターにクレジットとリンクを載せている（ライセンス条件）
+        panes: { enableResize: false, separatorColor: "#2b3441", separatorHoverColor: "#2b3441" }
+      },
       grid: { vertLines: { color: "#222a35" }, horzLines: { color: "#222a35" } },
       rightPriceScale: { borderColor: "#2b3441" },
       timeScale: { borderColor: "#2b3441", rightOffset: 3 },
       crosshair: { mode: 0 }
     });
+
     var candle = chart.addSeries(LW.CandlestickSeries, {
       upColor: "#9fb0c3", downColor: "#4a5564", borderUpColor: "#9fb0c3", borderDownColor: "#6a7686",
       wickUpColor: "#9fb0c3", wickDownColor: "#6a7686", priceLineVisible: false
-    });
+    }, 0);
     candle.setData(rows.map(function (r) { return { time: r.d, open: r.o, high: r.h, low: r.l, close: r.c }; }));
 
     LINES.forEach(function (ln) {
-      var s = chart.addSeries(LW.LineSeries, { color: ln.color, lineWidth: ln.width, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      var s = chart.addSeries(LW.LineSeries, { color: ln.color, lineWidth: ln.width, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, 0);
       s.setData(rows.filter(function (r) { return r[ln.key] != null; }).map(function (r) { return { time: r.d, value: r[ln.key] }; }));
     });
 
-    var vol = chart.addSeries(LW.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "", priceLineVisible: false, lastValueVisible: false });
+    var vol = chart.addSeries(LW.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "", priceLineVisible: false, lastValueVisible: false }, 0);
     vol.setData(rows.map(function (r) {
       var color = "#3a4452";
       if (r.ft) color = COLORS.blue;
       else if (r.dd) color = r.da ? COLORS.red : "#7a3f40";
-      else if (r.st) color = r.sa ? COLORS.yellow : "#7a6a30";
       return { time: r.d, value: r.v, color: color };
     }));
     vol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-    chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.06, bottom: 0.22 } });
+    chart.priceScale("right", 0).applyOptions({ scaleMargins: { top: 0.06, bottom: 0.22 } });
 
     var markers = [];
     rows.forEach(function (r) {
@@ -233,9 +241,37 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
       else if (r.dd) markers.push(r.da
         ? { time: r.d, position: "aboveBar", color: COLORS.red, shape: "arrowDown", text: "D", size: 1 }
         : { time: r.d, position: "aboveBar", color: "#8a4a4b", shape: "arrowDown", size: 0 });
-      else if (r.st && r.sa) markers.push({ time: r.d, position: "aboveBar", color: COLORS.yellow, shape: "circle", text: "S", size: 1 });
     });
     LW.createSeriesMarkers(candle, markers);
+
+    // 判定色の帯（下段）。1本1本がローソク足の1本と同じ位置に並ぶ。
+    // 価格軸を持たないオーバーレイ（priceScaleId: ""）にする。軸を visible:false にするとライブラリ内部でエラーになる。
+    var band = chart.addSeries(LW.HistogramSeries, {
+      priceScaleId: "",
+      priceFormat: { type: "custom", formatter: function () { return ""; }, minMove: 1 },
+      priceLineVisible: false, lastValueVisible: false,
+      autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 1 } }; }
+    }, 1);
+    band.setData(rows.map(function (r) { return { time: r.d, value: 1, color: COLORS[CODE[r.col]] }; }));
+    band.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 } });
+
+    var panes = chart.panes();
+    if (panes.length > 1) { panes[0].setStretchFactor(1); panes[1].setStretchFactor(0.075); }
+
+    function readout(r) {
+      hoverBox.textContent = "";
+      var code = r.col;
+      hoverBox.appendChild(h("span", null, h("b", { text: md(r.d) }), "　終値 " + fmt(r.c)));
+      hoverBox.appendChild(h("span", null, h("i", { class: "dot", style: "background:" + COLORS[CODE[code]] }), "判定 " + NAME[code]));
+      hoverBox.appendChild(h("span", { text: "分配日 " + r.nd + "本" }));
+      hoverBox.appendChild(h("span", { text: r.nf > 0 ? "FTD有効" : "FTD無効" }));
+    }
+    var latest = rows[rows.length - 1];
+    readout(latest);
+    chart.subscribeCrosshairMove(function (p) {
+      var r = p && p.time ? byDate[p.time] : null;
+      readout(r || latest);
+    });
 
     function setRange(bars) {
       chart.timeScale().setVisibleLogicalRange({ from: rows.length - 1 - bars, to: rows.length + 2 });
@@ -248,15 +284,19 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
     var s = idx.summary, rows = idx.rows;
     var chgCls = s.pct == null ? "" : (s.pct >= 0 ? "up" : "down");
     var ftd = s.last_ftd;
+    var holdMain = s.hold_on ? "有効" : "なし";
+    var holdSub = s.hold_on ? "あと" + s.hold_left + "営業日" : "有効なFTDなし";
     var ftdMain = ftd ? md(ftd.date) : "なし";
-    var ftdSub = ftd ? (ftd.valid ? ftd.sessions_ago + "営業日前・有効" : "失効済み") : "";
+    var ftdSub = ftd ? (ftd.sessions_ago + "営業日前・" + (ftd.valid ? "有効" : "失効済み")) : "";
 
-    var chartHost = h("div", { class: "chart" });
+    var chartHost = h("div", { class: "chart", role: "img", "aria-label": idx.name + "の日足チャートと判定色の帯" });
+    var hoverBox = h("div", { class: "hover", "aria-live": "off" });
     var btns = [[63, "3か月"], [126, "6か月"], [252, "1年"]].map(function (p) {
       var b = h("button", { type: "button", "aria-pressed": p[0] === 126 ? "true" : "false", text: p[1] });
       b.dataset.bars = p[0];
       return b;
     });
+    var st = buildStrip(rows);
 
     var panel = h("section", { class: "panel", "aria-label": idx.name },
       h("div", { class: "head" },
@@ -269,51 +309,66 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
       ),
       h("div", { class: "stats" },
         stat("分配日（25営業日）", String(s.dd_count), "本"),
-        stat("ストール", String(s.stall_count), "本"),
+        stat("FTD（20営業日以内）", holdMain, holdSub, true),
         stat("直近のFTD", ftdMain, ftdSub, true)
       ),
-      h("div", { class: "block-title" }, h("span", { text: "直近25営業日" }), h("span", { text: "左が古い日・右が最新" })),
-      buildStrip(rows),
+      h("div", { class: "block-title" }, h("span", { text: "直近25営業日の分配日" }), h("span", { text: md(st.from) + " → " + md(st.to) })),
+      st.strip,
       h("div", { class: "legend" },
         h("span", null, h("i", { style: "background:" + COLORS.red }), "分配日"),
-        h("span", null, h("i", { style: "background:" + COLORS.yellow }), "ストール"),
         h("span", null, h("i", { style: "background:" + COLORS.blue }), "FTD"),
-        h("span", null, "枠だけ＝指数が+5%上昇して除外済み")
+        h("span", null, "枠だけ＝終値が+5%以上上昇して除外済み")
       ),
-      h("div", { class: "block-title" }, h("span", { text: "チャート" }), h("span", { class: "ranges" }, btns[0], btns[1], btns[2])),
+      h("div", { class: "block-title" }, h("span", { text: "チャートと判定色" }), h("span", { class: "ranges" }, btns[0], btns[1], btns[2])),
+      hoverBox,
       chartHost,
       h("div", { class: "chart-legend" },
         h("span", null, h("i", { style: "background:#6bd3c6" }), "21EMA"),
         h("span", null, h("i", { style: "background:#c3a6ff" }), "50日線"),
         h("span", null, h("i", { style: "background:#e6ebf1;height:3px" }), "200日線"),
-        h("span", null, "D＝分配日　S＝ストール")
+        h("span", null, "D＝分配日"),
+        h("span", null, h("i", { class: "sq", style: "background:" + COLORS.blue }), h("i", { class: "sq", style: "background:" + COLORS.yellow }), h("i", { class: "sq", style: "background:" + COLORS.red }), "下の帯＝その日の判定色（上と同じ時間軸）")
       ),
-      h("div", { class: "block-title" }, h("span", { text: "判定色の推移（直近" + rows.length + "営業日）" }), h("span", { text: "左が古い日" })),
-      buildTimeline(rows),
-      h("div", { class: "block-title" }, h("span", { text: "有効な分配日・ストール" })),
+      h("div", { class: "block-title" }, h("span", { text: "有効な分配日" })),
       buildTable(idx.active),
       h("div", { class: "block-title" }, h("span", { text: "最近の転換点" })),
       buildEvents(idx.events)
     );
-    return { panel: panel, chartHost: chartHost, btns: btns, idx: idx };
+    return { panel: panel, chartHost: chartHost, hoverBox: hoverBox, btns: btns, idx: idx };
   }
 
   function renderRules(r) {
-    var d = r.dd, st = r.stall, ra = r.rally, f = r.ftd, sg = r.signal;
+    var f = r.fixed || {};
     var items = [
-      "分配日：前日比" + (-d.min_decline_pct) + "%以下で下落し、出来高が前日より多い日。直近" + d.window_sessions + "営業日を数える。指数が分配日の終値から+" + d.remove_gain_pct + "%上昇したら数えない。",
-      "ストール：出来高が前日より多く、上昇率が" + st.max_gain_pct + "%未満で、終値がその日の値幅の下半分にある日。分配日とは別に数える" + (sg.stall_counts_as_dd ? "（判定色には分配日として加算）" : "（判定色には加算しない）") + "。",
-      "調整局面：直近高値から" + ra.min_correction_pct + "%以上下落した時点で入る。そこから底値を更新するたびに反発試行はやり直し。",
-      "FTD：反発試行（底のあと最初に上昇した日が1日目）の" + f.earliest_day + "日目以降で、+" + f.min_gain_pct + "%以上かつ出来高が前日より多い日。FTD後に反発の起点の終値を割ると失効する。",
-      "赤：調整局面（FTD待ち）、または分配日が" + sg.red_from_dd + "本以上。",
-      "黄：FTD確認済みで、分配日が" + sg.yellow_from_dd + "本以上、または" + sg.ma_mid + "日線を割っている。",
-      "青：FTD確認済みで、分配日が" + sg.blue_max_dd + "本以下、かつ" + sg.ma_mid + "日線の上。"
+      "分配日（DD）：終値が前日比 -" + pc(r.DD_DROP) + "% を超えて下落し、出来高が前日より多い日。直近" + f.DD_WINDOW + "営業日を数える。その後、終値が分配日の終値から +" + pc(r.ROLL_OFF) + "% 以上に上昇したものは数えない。",
+      "安値更新：直近" + r.LOW_N + "日の安値以下をつけた日。そこから数えた日数でFTDを判定する。",
+      "FTD：安値更新から" + r.FTD_MIN + "〜" + r.FTD_MAX + "営業日目に、前日比 +" + pc(r.FTD_GAIN) + "% 以上で上昇し、出来高が前日より多い日。ただし直近" + f.HIGH_N + "日の高値から " + pc(r.CORR_DEPTH) + "% 以上下げた局面に限る。",
+      "FTD有効：FTDから" + f.FTD_HOLD + "営業日以内。FTD後の終値が、FTD当日時点の" + r.LOW_N + "日安値を割らず、FTD後の分配日が" + r.DD_FAIL + "本未満である間だけ。",
+      "赤：FTD有効でなく、終値が" + f.MA_SLOW + "日線の下、または（終値が" + f.MA_MID + "日線の下で分配日" + r.DD_FAIL + "本以上）。",
+      "青：FTD有効、または（終値が" + f.EMA + "EMAと" + f.MA_MID + "日線の上で、分配日" + r.DD_WARN + "本以下で、赤でない）。",
+      "黄：赤でも青でもない状態。"
     ];
     var ul = h("ul");
     items.forEach(function (t) { ul.appendChild(h("li", { text: t })); });
     var body = document.getElementById("rules-body");
     body.appendChild(ul);
-    body.appendChild(h("p", { text: "しきい値はリポジトリの config.json で変更できる。IBDの公式判定そのものではなく、終値ベースで機械的に近似した暫定ルール。" }));
+    body.appendChild(h("p", { text: "しきい値はリポジトリの config.json で変更できる。式の中に直接書かれている数字（25・20・60・21・50・200）は変更できない。" }));
+  }
+
+  function renderProbe(p) {
+    var box = document.getElementById("probe");
+    var sd = p.symbol_directory || {}, sc = p.screener || {}, yb = p.yfinance_batch || {}, yi = p.yfinance_info || {};
+    var est = yb.estimated_seconds_for_all ? "（全銘柄で約" + Math.max(1, Math.round(yb.estimated_seconds_for_all / 60)) + "分）" : "";
+    var parts = [
+      "銘柄一覧 " + (sd.ok ? "○" + sd.stocks_after_filter + "銘柄" : "×"),
+      "業種付き一覧 " + (sc.ok ? "○" + (sc.has_industry ? "（業種あり）" : "（業種なし）") : "×"),
+      "株価の一括取得 " + (yb.ok ? "○" + yb.usable_200bars + "/" + yb.requested + "銘柄・" + yb.seconds + "秒" + est : "×"),
+      "yfinanceの業種 " + (yi.ok ? "○" : "×")
+    ];
+    box.textContent = "取得テスト（全米国株の集計に向けた準備）：" + parts.join("　／　") + "　" + (p.generated_at ? jst(p.generated_at) : "");
+    var errs = [sd.error, sc.error, yb.error].filter(Boolean).join(" | ");
+    if (errs) box.title = errs;
+    box.hidden = false;
   }
 
   function showStale(asof) {
@@ -331,12 +386,13 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (data) {
+      if (data.schema !== 2) throw new Error("データの形式が古い。GitHubのActionsを手動で実行して作り直すこと");
       document.getElementById("asof").textContent = "データ " + md(data.asof) + " 引け分　／　更新 " + jst(data.generated_at) + "（日本時間）";
       showStale(data.asof);
       var built = data.indices.map(buildPanel);
       built.forEach(function (b) { app.appendChild(b.panel); });
       built.forEach(function (b) {
-        var setRange = buildChart(b.chartHost, b.idx);
+        var setRange = buildChart(b.chartHost, b.hoverBox, b.idx);
         b.btns.forEach(function (btn) {
           btn.addEventListener("click", function () {
             b.btns.forEach(function (x) { x.setAttribute("aria-pressed", x === btn ? "true" : "false"); });
@@ -348,6 +404,9 @@ footer { margin-top: 20px; color: var(--faint); font-size: 12px; }
     }).catch(function (e) {
       app.appendChild(h("p", { class: "empty", text: "データを読み込めなかった（" + e.message + "）。GitHubのActionsを手動で実行し、完了後にページを開き直すこと。" }));
     });
+    // 取得テストの結果（なくても本体は動く）
+    fetch("data/probe.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (p) { if (p) renderProbe(p); }).catch(function () {});
   }
   main();
 })();

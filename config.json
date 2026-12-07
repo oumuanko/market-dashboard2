@@ -6,19 +6,14 @@
   "history_years": 5,
   "display_sessions": 260,
   "rules": {
-    "dd": { "min_decline_pct": 0.2, "window_sessions": 25, "remove_gain_pct": 5.0 },
-    "stall": { "max_gain_pct": 0.4 },
-    "rally": { "min_correction_pct": 5.0 },
-    "ftd": { "min_gain_pct": 1.25, "earliest_day": 4, "latest_day": null },
-    "signal": {
-      "blue_max_dd": 4,
-      "yellow_from_dd": 5,
-      "red_from_dd": 7,
-      "stall_counts_as_dd": false,
-      "ma_fast": 21,
-      "ma_mid": 50,
-      "ma_slow": 200,
-      "blue_requires_above_mid": true
-    }
+    "DD_DROP": 0.002,
+    "ROLL_OFF": 0.05,
+    "DD_WARN": 3,
+    "DD_FAIL": 4,
+    "LOW_N": 15,
+    "FTD_GAIN": 0.0125,
+    "FTD_MIN": 4,
+    "FTD_MAX": 12,
+    "CORR_DEPTH": 0.05
   }
 }
