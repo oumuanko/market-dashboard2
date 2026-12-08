@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """指数の日足を取得し、moomoo式でDD/FTD/色を判定して site/data/market.json を作る。
 
-実行: python scripts/update_market.py [--no-probe]
+実行: python scripts/update_market.py [--no-breadth]
 指数の取得に失敗したときは終了コード1で止まる（GitHub Actionsが失敗メールを送る）。
 古いデータのまま公開しないための仕様。
-取得テスト（probe_universe.py）は診断用で、失敗しても指数ページの更新には影響しない。
+そのあと全米国株の集計（update_breadth.py）を別プロセスで実行する。こちらは失敗しても指数ページの更新には影響しない。
 """
 from __future__ import annotations
 
@@ -96,22 +96,22 @@ def build_payload(frames: dict[str, pd.DataFrame], cfg: dict, now_utc: datetime)
     }
 
 
-def run_probe(timeout: int = 170) -> None:
-    """全米国株の取得が可能かを調べる診断。失敗・遅延しても本処理は止めない。"""
-    script = Path(__file__).resolve().parent / "probe_universe.py"
+def run_breadth(timeout: int = 660) -> None:
+    """全米国株のトレンドテンプレート集計・業種RS。失敗・遅延しても指数ページは止めない。"""
+    script = Path(__file__).resolve().parent / "update_breadth.py"
     try:
         subprocess.run([sys.executable, str(script)], timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        print(f"[probe] {timeout}秒で打ち切った（本処理には影響なし）", file=sys.stderr)
+        print(f"[breadth] {timeout}秒で打ち切った（指数ページには影響なし）", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
-        print(f"[probe] 実行できなかった: {e}（本処理には影響なし）", file=sys.stderr)
+        print(f"[breadth] 実行できなかった: {e}（指数ページには影響なし）", file=sys.stderr)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default=str(ROOT / "config.json"))
     parser.add_argument("--out", default=str(ROOT / "site" / "data" / "market.json"))
-    parser.add_argument("--no-probe", action="store_true", help="取得テストを実行しない")
+    parser.add_argument("--no-breadth", action="store_true", help="全米国株の集計を実行しない")
     args = parser.parse_args()
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
@@ -132,8 +132,8 @@ def main() -> int:
     for i in payload["indices"]:
         s = i["summary"]
         print(f"{i['name']}: {s['date']} {s['label']} / DD {s['dd_count']} FTD有効 {s['ftd_valid']} / {s['reason']}")
-    if not args.no_probe:
-        run_probe()
+    if not args.no_breadth:
+        run_breadth()
     return 0
 
 

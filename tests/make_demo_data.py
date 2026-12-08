@@ -1,7 +1,8 @@
 """画面確認用の架空データを作る（本番データではない）。
 
-使い方: python tests/make_demo_data.py <出力先JSON>
-急落・反発・分配日の連続など、色が変わる場面を含む乱数列でページの見た目を確かめるためのもの。
+使い方: python tests/make_demo_data.py <出力フォルダ>
+  <出力フォルダ>/market.json  指数のDD/FTD判定（急落・反発・分配日の連続を含む乱数列）
+  <出力フォルダ>/breadth.json 全米国株のトレンドテンプレート・業種RS（終盤に「指数は高値圏なのに広がりが落ちる」場面を含む）
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import breadth as B  # noqa: E402
 from update_market import build_payload  # noqa: E402
 
 
@@ -39,16 +41,78 @@ def synthetic(seed: int, n: int = 1300, start_price: float = 4000.0) -> pd.DataF
     )
 
 
+INDUSTRIES = [
+    "Semiconductors", "Software: Prepackaged", "Biotechnology: Biological Products", "Medical Devices", "Pharmaceutical Preparations",
+    "Banks: Major Regional", "Insurance: Property-Casualty", "Oil & Gas Production", "Electric Utilities", "Aerospace & Defense",
+    "Auto Manufacturing", "Retail: Specialty", "Restaurants", "Real Estate Investment Trusts", "Telecommunications Equipment",
+    "Internet Services", "Computer Software: Services", "Steel & Iron Ore", "Gold & Silver Ores", "Airlines",
+    "Medical Specialties", "Business Services", "Engineering & Construction", "Packaged Foods", "Cloud Infrastructure",
+    "Electronic Components", "Specialty Chemicals", "Education Services", "Trucking", "Water Utilities",
+]
+
+
+def synthetic_breadth(seed: int = 5, n_days: int = 780, n_stocks: int = 900):
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range(end="2026-12-04", periods=n_days)
+    cal = pd.Index(dates.strftime("%Y-%m-%d"))
+    market = np.full(n_days, 0.0006)
+    market[330:430] = -0.0025  # 下落
+    market[430:600] = 0.0016  # 反発
+    market[-110:] = 0.0008
+    ind_of = rng.integers(0, len(INDUSTRIES), n_stocks)
+    ind_drift = rng.normal(0.0, 0.0004, len(INDUSTRIES))
+    leaders = {1, 0, 24}  # ソフトウェア・半導体・クラウドが終盤の先導役
+    syms = [f"D{i:04d}" for i in range(n_stocks)]
+    ret = np.zeros((n_days, n_stocks))
+    for j in range(n_stocks):
+        d = market + ind_drift[ind_of[j]] + rng.normal(0, 0.0006)
+        if ind_of[j] in leaders:
+            d[-70:] += 0.0016  # 先導業種は上げ続ける
+        else:
+            d[-70:] -= 0.0022  # 他は息切れ
+        ret[:, j] = rng.normal(d, rng.uniform(0.014, 0.026))
+    start = rng.uniform(12, 150, n_stocks)
+    close = pd.DataFrame(start * np.cumprod(1 + ret, axis=0), index=cal, columns=syms)
+    high = close * (1 + rng.uniform(0, 0.015, close.shape))
+    low = close * (1 - rng.uniform(0, 0.015, close.shape))
+    vol = pd.DataFrame(rng.lognormal(13.5, 0.5, close.shape), index=cal, columns=syms)
+    w = rng.lognormal(0, 1, n_stocks) * np.where(np.isin(ind_of, list(leaders)), 6.0, 1.0)  # 指数は先導業種の比重が大きい
+    index_close = pd.Series((close * w).sum(axis=1).to_numpy(), index=cal)
+    index_close = index_close / index_close.iloc[0] * 4000.0
+    sectors = {i: ("Technology" if i in (0, 1, 15, 24, 25) else "Health Care" if i in (2, 3, 4, 20) else "Other") for i in range(len(INDUSTRIES))}
+    info = pd.DataFrame(
+        {
+            "name": [f"Demo Company {s[1:]} Inc. - Common Stock" for s in syms],
+            "sector": [sectors[i] for i in ind_of],
+            "industry": [INDUSTRIES[i] for i in ind_of],
+        },
+        index=syms,
+    )
+    frames = {"close": close, "high": high, "low": low, "volume": vol}
+    return frames, index_close, info
+
+
 def main() -> None:
-    out = Path(sys.argv[1])
+    out_dir = Path(sys.argv[1])
+    out_dir.mkdir(parents=True, exist_ok=True)
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    now = datetime(2026, 12, 5, 22, 30, tzinfo=timezone.utc)
+
     frames = {"spx": synthetic(1), "ixic": synthetic(7, start_price=13000.0)}
-    payload = build_payload(frames, cfg, datetime(2026, 12, 5, 22, 30, tzinfo=timezone.utc))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    payload = build_payload(frames, cfg, now)
+    (out_dir / "market.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     for i in payload["indices"]:
         s = i["summary"]
         print(i["name"], s["date"], s["color"], s["reason"], "events:", [e["type"] for e in i["events"]])
+
+    f, idx, info = synthetic_breadth()
+    bcfg = B.merge_cfg(cfg.get("breadth"))
+    meta = {"universe": 5596, "fetched": len(info), "coverage_pct": 100.0, "screener_rows": len(info), "industry_known": len(info), "timed_out": False, "failed_chunks": 0, "seconds": 0.0}
+    bp = B.build_payload(f, idx, info, bcfg, meta, now.isoformat(timespec="seconds"))
+    (out_dir / "breadth.json").write_text(json.dumps(bp, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    s = bp["summary"]
+    print("breadth", bp["asof"], f"TT {s['count']}/{s['eligible']} ({s['pct']}%)", "divergence:", s["divergence"]["on"], s["divergence"]["reason"])
+    print("industries", len(bp["industries"]["rows"]), "top:", [r["name"] for r in bp["industries"]["rows"][:3]])
 
 
 if __name__ == "__main__":

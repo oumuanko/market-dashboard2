@@ -15,5 +15,19 @@
     "FTD_MIN": 4,
     "FTD_MAX": 12,
     "CORR_DEPTH": 0.05
+  },
+  "breadth": {
+    "index_symbol": "^GSPC",
+    "history_years": 3,
+    "display_sessions": 260,
+    "min_price": 10,
+    "min_dollar_volume": 5000000,
+    "rs_min": 70,
+    "ma_trend_days": 21,
+    "min_industry_members": 5,
+    "div_index_near": 0.03,
+    "div_breadth_drop": 0.25,
+    "chunk_size": 250,
+    "time_budget_sec": 480
   }
 }
