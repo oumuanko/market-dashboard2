@@ -1,4 +1,4 @@
-"""トレンドテンプレート・RS・乖離・業種RSの単体テスト（ネットワークなし）。
+"""新高値・新安値（NH-NL）・RS・乖離・業種RSの単体テスト（ネットワークなし）。
 
 本番の表計算（pandasの一括計算）を、1銘柄ずつ・1日ずつ素朴なループで書いた別実装と突き合わせる。
 """
@@ -8,6 +8,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -39,16 +40,15 @@ def synthetic_universe(seed=3, n_days=430, n_tickers=45):
     return mk(close), mk(high), mk(low), mk(vol)
 
 
-def ref_tt(close, high, low, vol, cfg):
-    """素朴な別実装。戻り値: (tt, eligible, rs) いずれも ndarray[日, 銘柄]"""
+def ref_nhnl(close, high, low, vol, cfg, real=None):
+    """素朴な別実装。戻り値: (nh, nl, eligible, rs) いずれも ndarray[日, 銘柄]"""
     C, H, L, V = (x.to_numpy() for x in (close, high, low, vol))
+    R = None if real is None else real.to_numpy()
     n, m = C.shape
-    tt = np.zeros((n, m), bool)
+    nh = np.zeros((n, m), bool)
+    nl = np.zeros((n, m), bool)
     el = np.zeros((n, m), bool)
     rs = np.full((n, m), np.nan)
-
-    def mean(a, i, k):
-        return a[i - k + 1 : i + 1].mean() if i >= k - 1 else None
 
     for i in range(n):
         score = [None] * m
@@ -56,51 +56,68 @@ def ref_tt(close, high, low, vol, cfg):
             if i >= 252:
                 score[j] = sum(w * (C[i, j] / C[i - p, j] - 1.0) for p, w in zip(B.RS_N, B.RS_W))
         for j in range(m):
-            dvm = mean(C[:, j] * V[:, j], i, 50)
+            dvm = (C[i - 49 : i + 1, j] * V[i - 49 : i + 1, j]).mean() if i >= 49 else None
             el[i, j] = score[j] is not None and C[i, j] >= cfg["min_price"] and dvm is not None and dvm >= cfg["min_dollar_volume"]
         pool = [score[j] for j in range(m) if el[i, j]]
         for j in range(m):
             if el[i, j]:
-                less = sum(1 for s in pool if s < score[j])
-                equal = sum(1 for s in pool if s == score[j])
+                less = sum(1 for s_ in pool if s_ < score[j])
+                equal = sum(1 for s_ in pool if s_ == score[j])
                 rs[i, j] = 1.0 + 98.0 * (less + (equal + 1) / 2.0) / len(pool)
-    for i in range(n):
-        for j in range(m):
-            if not el[i, j]:
-                continue
-            c = C[i, j]
-            m50, m150, m200 = mean(C[:, j], i, 50), mean(C[:, j], i, 150), mean(C[:, j], i, 200)
-            prev = mean(C[:, j], i - cfg["ma_trend_days"], 200) if i - cfg["ma_trend_days"] >= 0 else None
-            hi = H[i - 251 : i + 1, j].max() if i >= 251 else None
-            lo = L[i - 251 : i + 1, j].min() if i >= 251 else None
-            if None in (m50, m150, m200, prev, hi, lo):
-                continue
-            tt[i, j] = (
-                c > m150 and c > m200 and m150 > m200 and m200 > prev and m50 > m150 and m50 > m200
-                and c > m50 and c >= lo * 1.30 and c >= hi * 0.75 and rs[i, j] >= cfg["rs_min"]
-            )
-    return tt, el, rs
+            if el[i, j] and i >= 251 and (R is None or R[i, j]):
+                nh[i, j] = H[i, j] >= H[i - 251 : i + 1, j].max()
+                nl[i, j] = L[i, j] <= L[i - 251 : i + 1, j].min()
+    return nh, nl, el, rs
 
 
 class MatchesLiteralReference(unittest.TestCase):
     def test_random_universe_matches_loop_implementation(self):
         close, high, low, vol = synthetic_universe()
         core = B.compute_core(close, high, low, vol, CFG)
-        tt, el, rs = ref_tt(close, high, low, vol, CFG)
+        nh, nl, el, rs = ref_nhnl(close, high, low, vol, CFG)
         np.testing.assert_array_equal(core["eligible"].to_numpy(), el)
         np.testing.assert_allclose(core["rs"].to_numpy(), rs, equal_nan=True, atol=1e-9)
-        np.testing.assert_array_equal(core["tt"].to_numpy(), tt)
-        # 空振りでないこと：該当する日・しない日の両方がある
-        self.assertGreater(tt.sum(), 50)
-        self.assertGreater((el & ~tt).sum(), 50)
+        np.testing.assert_array_equal(core["nh"].to_numpy(), nh)
+        np.testing.assert_array_equal(core["nl"].to_numpy(), nl)
+        # 空振りでないこと：新高値・新安値の両方が、ある程度の日数・銘柄で出ている
+        self.assertGreater(nh.sum(), 100)
+        self.assertGreater(nl.sum(), 30)
+        self.assertGreater((el & ~nh & ~nl).sum(), 500)
 
     def test_other_settings_also_match(self):
-        cfg = B.merge_cfg({"min_price": 20, "min_dollar_volume": 20_000_000, "rs_min": 80, "ma_trend_days": 10})
+        cfg = B.merge_cfg({"min_price": 20, "min_dollar_volume": 20_000_000})
         close, high, low, vol = synthetic_universe(seed=11)
         core = B.compute_core(close, high, low, vol, cfg)
-        tt, el, rs = ref_tt(close, high, low, vol, cfg)
-        np.testing.assert_array_equal(core["tt"].to_numpy(), tt)
+        nh, nl, el, _ = ref_nhnl(close, high, low, vol, cfg)
+        np.testing.assert_array_equal(core["nh"].to_numpy(), nh)
+        np.testing.assert_array_equal(core["nl"].to_numpy(), nl)
         np.testing.assert_array_equal(core["eligible"].to_numpy(), el)
+
+    def test_real_mask_matches_reference(self):
+        close, high, low, vol = synthetic_universe(seed=4)
+        real = pd.DataFrame(True, index=close.index, columns=close.columns)
+        rng = np.random.default_rng(0)
+        real.loc[:, :] = rng.random(real.shape) > 0.1  # 1割の日は取引なし（前日値で埋めた日）の想定
+        core = B.compute_core(close, high, low, vol, CFG, real)
+        nh, nl, _, _ = ref_nhnl(close, high, low, vol, CFG, real)
+        np.testing.assert_array_equal(core["nh"].to_numpy(), nh)
+        np.testing.assert_array_equal(core["nl"].to_numpy(), nl)
+        plain = B.compute_core(close, high, low, vol, CFG)
+        self.assertLess(core["nh"].sum().sum(), plain["nh"].sum().sum())
+
+
+def scenario(n=420, extra=25):
+    """UP=上昇し続ける、DN=下落し続ける、PEAK=250日前に天井をつけて以降は下落。ほかは母集団を厚くする緩やかな銘柄。"""
+    dates = pd.Index(pd.bdate_range("2024-01-02", periods=n).strftime("%Y-%m-%d"))
+    up = 20 * np.cumprod(np.full(n, 1.004))
+    down = 80 * np.cumprod(np.full(n, 0.998))
+    peak = np.concatenate([20 * np.cumprod(np.full(n - 150, 1.005)), 20 * 1.005 ** (n - 150) * np.cumprod(np.full(150, 0.998))])
+    close = pd.DataFrame({"UP": up, "DN": down, "PEAK": peak}, index=dates)
+    for k in range(extra):
+        close[f"X{k}"] = 30 * np.cumprod(np.full(n, 1.0 + 0.0001 * k))
+    high, low = close * 1.005, close * 0.995
+    vol = pd.DataFrame(1_000_000.0, index=dates, columns=close.columns)
+    return close, high, low, vol
 
 
 class Behavior(unittest.TestCase):
@@ -113,49 +130,58 @@ class Behavior(unittest.TestCase):
         last = core["rs"].iloc[-1].dropna()
         self.assertGreaterEqual(last.min(), 1.0)
         self.assertLessEqual(last.max(), 99.0)
-        self.assertFalse(core["tt"][["T00", "T01"]].to_numpy().any())
+        self.assertFalse(core["nh"][["T00", "T01"]].to_numpy().any())
+        self.assertFalse(core["nl"][["T00", "T01"]].to_numpy().any())
 
-    def test_clean_uptrend_passes_and_downtrend_fails(self):
-        n = 420
-        dates = pd.Index(pd.bdate_range("2024-01-02", periods=n).strftime("%Y-%m-%d"))
-        up = 20 * np.cumprod(np.full(n, 1.004))
-        down = 80 * np.cumprod(np.full(n, 0.998))
-        flat = np.full(n, 40.0)
-        close = pd.DataFrame({"UP": up, "DN": down, "FL": flat}, index=dates)
-        for extra in range(25):  # 母集団を厚くして順位を意味のあるものにする
-            close[f"X{extra}"] = 30 * np.cumprod(np.full(n, 1.0 + 0.0001 * extra))
-        high, low = close * 1.005, close * 0.995
-        vol = pd.DataFrame(1_000_000.0, index=dates, columns=close.columns)
+    def test_uptrend_makes_new_highs_and_downtrend_new_lows(self):
+        close, high, low, vol = scenario()
         core = B.compute_core(close, high, low, vol, CFG)
-        self.assertTrue(core["tt"]["UP"].iloc[-1])
-        self.assertFalse(core["tt"]["DN"].iloc[-1])
-        self.assertFalse(core["tt"]["FL"].iloc[-1])
+        self.assertTrue(core["nh"]["UP"].iloc[-1])
+        self.assertFalse(core["nl"]["UP"].iloc[-1])
+        self.assertTrue(core["nl"]["DN"].iloc[-1])
+        self.assertFalse(core["nh"]["DN"].iloc[-1])
 
-    def test_each_condition_can_block(self):
-        """8条件のうち1つだけ崩れたときに外れること（52週高値から25%超の下落）"""
-        n = 420
-        dates = pd.Index(pd.bdate_range("2024-01-02", periods=n).strftime("%Y-%m-%d"))
-        base = 20 * np.cumprod(np.full(n, 1.004))
-        drop = base.copy()
-        drop[-3:] = drop[-4] * 0.60  # 直近で急落（高値の75%を割る）
-        close = pd.DataFrame({"OK": base, "DROP": drop}, index=dates)
-        for extra in range(25):
-            close[f"X{extra}"] = 30 * np.cumprod(np.full(n, 1.0 + 0.0001 * extra))
-        high, low = close * 1.002, close * 0.998
-        vol = pd.DataFrame(1_000_000.0, index=dates, columns=close.columns)
+    def test_old_peak_is_not_a_new_high_and_no_new_low_while_above_the_year_low(self):
+        close, high, low, vol = scenario()
         core = B.compute_core(close, high, low, vol, CFG)
-        self.assertTrue(core["tt"]["OK"].iloc[-1])
-        self.assertFalse(core["conds"]["c7"]["DROP"].iloc[-1])
-        self.assertFalse(core["tt"]["DROP"].iloc[-1])
+        self.assertFalse(core["nh"]["PEAK"].iloc[-1])  # 150日前の天井から下落中
+        self.assertFalse(core["nl"]["PEAK"].iloc[-1])  # 1年前の水準よりは上
+        self.assertTrue(core["nh"]["PEAK"].iloc[-151])  # 天井をつけた日は新高値だった
+
+    def test_tie_with_year_high_counts_and_one_tick_below_does_not(self):
+        close, high, low, vol = scenario()
+        h = high.copy()
+        top = float(h["X3"].iloc[:-1].max()) * 1.0  # 直前までの高値
+        h.loc[h.index[-1], "X3"] = top  # 当日の高値がちょうど並ぶ
+        self.assertTrue(B.compute_core(close, h, low, vol, CFG)["nh"]["X3"].iloc[-1])
+        h.loc[h.index[-1], "X3"] = top - 0.01
+        self.assertFalse(B.compute_core(close, h, low, vol, CFG)["nh"]["X3"].iloc[-1])
+
+    def test_new_high_uses_intraday_high_not_close(self):
+        close, high, low, vol = scenario()
+        h = high.copy()
+        h.loc[h.index[-1], "X5"] = float(h["X5"].max()) * 1.2  # 終値は据え置き、ザラ場で高値を更新
+        core = B.compute_core(close, h, low, vol, CFG)
+        self.assertTrue(core["nh"]["X5"].iloc[-1])
 
     def test_count_series(self):
         close, high, low, vol = synthetic_universe()
         core = B.compute_core(close, high, low, vol, CFG)
         cs = B.count_series(core)
-        self.assertEqual(int(cs["count"].iloc[-1]), int(core["tt"].iloc[-1].sum()))
+        self.assertEqual(int(cs["nh"].iloc[-1]), int(core["nh"].iloc[-1].sum()))
+        self.assertEqual(int(cs["nl"].iloc[-1]), int(core["nl"].iloc[-1].sum()))
+        self.assertEqual(int(cs["net"].iloc[-1]), int(cs["nh"].iloc[-1] - cs["nl"].iloc[-1]))
         self.assertEqual(int(cs["eligible"].iloc[-1]), int(core["eligible"].iloc[-1].sum()))
-        self.assertAlmostEqual(cs["pct"].iloc[-1], cs["count"].iloc[-1] / cs["eligible"].iloc[-1] * 100.0)
-        self.assertTrue(np.isnan(cs["pct"].iloc[10]))  # 履歴が足りない序盤は空
+        self.assertAlmostEqual(cs["net10"].iloc[-1], cs["net"].iloc[-10:].mean())  # 10日単純平均
+        self.assertTrue(np.isnan(cs["net"].iloc[10]))  # 母集団がまだない序盤は空
+        self.assertTrue(np.isnan(cs["net10"].iloc[10]))
+
+    def test_vol_ratio_uses_prior_50_days(self):
+        close, high, low, vol = scenario()
+        v = vol.copy()
+        v.loc[v.index[-1], "X1"] = 3_000_000.0
+        core = B.compute_core(close, high, low, v, CFG)
+        self.assertAlmostEqual(core["vol_ratio"]["X1"].iloc[-1], 3.0)
 
 
 class Alignment(unittest.TestCase):
@@ -178,39 +204,54 @@ class Alignment(unittest.TestCase):
 
 
 class Divergence(unittest.TestCase):
-    def series(self, idx_vals, pct_vals):
+    def series(self, idx_vals, net_vals):
         d = pd.Index(pd.bdate_range("2025-01-01", periods=len(idx_vals)).strftime("%Y-%m-%d"))
-        return pd.Series(idx_vals, index=d, dtype=float), pd.Series(pct_vals, index=d, dtype=float)
+        return pd.Series(idx_vals, index=d, dtype=float), pd.Series(net_vals, index=d, dtype=float)
 
-    def test_flags_when_index_near_high_but_breadth_fell(self):
-        idx, pct = self.series(np.linspace(100, 120, 100), [30.0] * 60 + [30 - 0.5 * i for i in range(40)])
-        dv = B.divergence(idx, pct, CFG)
-        self.assertEqual(int(dv["on"].iloc[-1]), 1)  # 指数は高値、該当率はピークの約3分の2
+    def test_flags_when_index_near_high_but_net_highs_faded(self):
+        idx, net = self.series(np.linspace(100, 120, 100), [200.0] * 60 + [200 - 3.0 * i for i in range(40)])
+        dv = B.divergence(idx, net, CFG)
+        self.assertEqual(int(dv["on"].iloc[-1]), 1)  # 指数は高値、NH-NLはピークの約4割
         self.assertEqual(int(dv["on"].iloc[59]), 0)
 
     def test_not_flagged_when_both_move_together(self):
-        idx, pct = self.series(np.linspace(100, 120, 100), np.linspace(20, 30, 100))
-        self.assertEqual(int(B.divergence(idx, pct, CFG)["on"].iloc[-1]), 0)
+        idx, net = self.series(np.linspace(100, 120, 100), np.linspace(50, 200, 100))
+        self.assertEqual(int(B.divergence(idx, net, CFG)["on"].iloc[-1]), 0)
 
     def test_not_flagged_when_index_also_fell(self):
-        idx, pct = self.series(list(np.linspace(100, 130, 60)) + list(np.linspace(130, 105, 40)), [30.0] * 60 + [30 - 0.5 * i for i in range(40)])
-        dv = B.divergence(idx, pct, CFG)
+        idx, net = self.series(list(np.linspace(100, 130, 60)) + list(np.linspace(130, 105, 40)), [200.0] * 60 + [200 - 3.0 * i for i in range(40)])
+        dv = B.divergence(idx, net, CFG)
         self.assertEqual(int(dv["near"].iloc[-1]), 0)
         self.assertEqual(int(dv["on"].iloc[-1]), 0)
 
     def test_threshold_edge(self):
-        peak = 40.0
-        idx, pct = self.series([100.0] * 80, [peak] * 60 + [peak * 0.76] * 20)  # 24%減 → まだ警戒でない
-        self.assertEqual(int(B.divergence(idx, pct, CFG)["on"].iloc[-1]), 0)
-        idx, pct = self.series([100.0] * 80, [peak] * 60 + [peak * 0.74] * 20)  # 26%減 → 警戒
-        self.assertEqual(int(B.divergence(idx, pct, CFG)["on"].iloc[-1]), 1)
+        idx, net = self.series([100.0] * 80, [200.0] * 60 + [152.0] * 20)  # 24%減 → まだ警戒でない
+        self.assertEqual(int(B.divergence(idx, net, CFG)["on"].iloc[-1]), 0)
+        idx, net = self.series([100.0] * 80, [200.0] * 60 + [148.0] * 20)  # 26%減 → 警戒
+        self.assertEqual(int(B.divergence(idx, net, CFG)["on"].iloc[-1]), 1)
+
+    def test_peak_not_positive_requires_net_not_positive(self):
+        idx, net = self.series([100.0] * 80, [-50.0] * 80)  # 60日間ずっとマイナス
+        self.assertEqual(int(B.divergence(idx, net, CFG)["on"].iloc[-1]), 1)
+        idx, net = self.series([100.0] * 80, [-50.0] * 60 + [10.0] * 20)  # プラスに戻っている
+        self.assertEqual(int(B.divergence(idx, net, CFG)["on"].iloc[-1]), 0)
+
+    def test_not_judged_without_enough_history(self):
+        idx, net = self.series([100.0] * 30, [100.0] * 30)
+        self.assertEqual(int(B.divergence(idx, net, CFG)["on"].sum()), 0)
 
     def test_reason_text(self):
-        idx, pct = self.series([100.0] * 80, [40.0] * 60 + [28.0] * 20)
-        dv = B.divergence(idx, pct, CFG)
-        text = B.divergence_reason(100.0, dv.iloc[-1], 28.0)
+        idx, net = self.series([100.0] * 80, [200.0] * 60 + [140.0] * 20)
+        dv = B.divergence(idx, net, CFG)
+        text = B.divergence_reason(100.0, dv.iloc[-1], 140.0)
         self.assertIn("高値圏", text)
         self.assertIn("70%", text)
+        self.assertIn("+140", text)
+        neg = B.divergence_reason(100.0, B.divergence(*self.series([100.0] * 80, [200.0] * 60 + [-20.0] * 20), CFG).iloc[-1], -20.0)
+        self.assertIn("マイナスまで低下", neg)
+        self.assertNotIn("-10%", neg)
+        calm = B.divergence_reason(100.0, B.divergence(*self.series([100.0] * 80, [200.0] * 80), CFG).iloc[-1], 200.0)
+        self.assertIn("揃っている", calm)
 
 
 def fake_core(n_days=70):
@@ -226,13 +267,14 @@ def fake_core(n_days=70):
         if c[0] == "C":
             rs[c] = ramp
     elig = pd.DataFrame(True, index=dates, columns=cols)
-    tt = pd.DataFrame(False, index=dates, columns=cols)
-    tt.loc[:, ["A0", "A1", "C0"]] = True
+    nh = pd.DataFrame(False, index=dates, columns=cols)
+    nh.loc[dates[-1], ["A0", "A1", "C0"]] = True  # 今日の新高値
+    nl = pd.DataFrame(False, index=dates, columns=cols)
+    nl.loc[dates[-1], ["B0", "B1"]] = True  # 今日の新安値
     close = pd.DataFrame(100.0, index=dates, columns=cols)
     hi52 = pd.DataFrame(100.0, index=dates, columns=cols)
-    hi52.loc[:, ["A0", "A1", "A2"]] = 100.0
     close.loc[dates[-1], ["B0", "B1", "B2", "B3"]] = 80.0  # Bは高値から20%下（高値圏ではない）
-    return {"rs": rs, "eligible": elig, "tt": tt, "close": close, "hi52": hi52}
+    return {"rs": rs, "eligible": elig, "nh": nh, "nl": nl, "close": close, "hi52": hi52}
 
 
 class Industries(unittest.TestCase):
@@ -241,7 +283,8 @@ class Industries(unittest.TestCase):
         cols = self.core["rs"].columns
         self.ind = pd.Series({c: {"A": "Alpha", "B": "Beta", "C": "Gamma"}[c[0]] for c in cols})
         self.sec = pd.Series({c: "Sector " + c[0] for c in cols})
-        self.out = B.industry_table(self.core, self.ind, self.sec, CFG, 60)
+        self.en = pd.Series({c: {"A": "Alpha Industry", "B": "Beta Industry", "C": "Gamma Industry"}[c[0]] for c in cols})
+        self.out = B.industry_table(self.core, self.ind, self.sec, CFG, 60, self.en)
         self.rows = {r["name"]: r for r in self.out["rows"]}
 
     def test_ranks_and_average(self):
@@ -260,19 +303,22 @@ class Industries(unittest.TestCase):
         self.assertEqual(self.rows["Alpha"]["d20"], 0)
         self.assertEqual(self.rows["Beta"]["d5"], -1)  # Gammaに抜かれて順位が1つ下がった
 
-    def test_tt_rate_and_new_high_rate(self):
-        self.assertEqual(self.rows["Alpha"]["tt_rate"], 50.0)  # 4銘柄中2
-        self.assertEqual(self.rows["Gamma"]["tt_rate"], 25.0)
-        self.assertEqual(self.rows["Beta"]["tt_rate"], 0.0)
-        self.assertEqual(self.rows["Alpha"]["nh_rate"], 100.0)
-        self.assertEqual(self.rows["Beta"]["nh_rate"], 0.0)
+    def test_new_high_new_low_counts_and_near_high_rate(self):
+        a, b, g = self.rows["Alpha"], self.rows["Beta"], self.rows["Gamma"]
+        self.assertEqual((a["nh"], a["nl"]), (2, 0))  # 4銘柄中、今日の新高値2・新安値0
+        self.assertEqual((b["nh"], b["nl"]), (0, 2))
+        self.assertEqual((g["nh"], g["nl"]), (1, 0))
+        self.assertEqual(a["near_rate"], 100.0)  # 高値圏（52週高値の98%以上）にいる割合
+        self.assertEqual(b["near_rate"], 0.0)
+        self.assertEqual(a["name_en"], "Alpha Industry")
 
     def test_top_members_and_history(self):
         top = self.rows["Alpha"]["top"]
         self.assertEqual(len(top), 4)
         self.assertEqual({t[0] for t in top}, {"A0", "A1", "A2", "A3"})
         self.assertTrue(all(t[1] == 90.0 for t in top))
-        self.assertTrue(next(t for t in top if t[0] == "A0")[2])  # TT該当フラグ
+        self.assertTrue(next(t for t in top if t[0] == "A0")[2])  # 今日の新高値フラグ
+        self.assertFalse(next(t for t in top if t[0] == "A3")[2])
         hist = self.rows["Gamma"]["hist"]
         self.assertEqual(hist[-1], 2)
         self.assertEqual(hist[0], 3)  # 26週前（データ上は最古）はまだ3位
@@ -290,37 +336,63 @@ class Industries(unittest.TestCase):
 
 
 class Payload(unittest.TestCase):
+    def make_info(self, syms):
+        return pd.DataFrame(
+            {
+                "name": [f"Company {s} Inc. Common Stock" for s in syms],
+                "sector": ["テック" if i % 2 else "ヘルスケア" for i in range(len(syms))],
+                "industry": [f"業種{i % 5}" for i in range(len(syms))],
+                "industry_en": [f"Industry {i % 5}" for i in range(len(syms))],
+            },
+            index=syms,
+        )
+
     def test_end_to_end_payload_is_valid_json_and_consistent(self):
         close, high, low, vol = synthetic_universe(seed=5, n_days=520)
         frames = {"close": close, "high": high, "low": low, "volume": vol}
         index_close = pd.Series(np.linspace(4000, 5200, len(close)), index=close.index)
         syms = list(close.columns)
-        info = pd.DataFrame(
-            {
-                "name": [f"Company {s} Inc. Common Stock" for s in syms],
-                "sector": ["Tech" if i % 2 else "Health" for i in range(len(syms))],
-                "industry": [f"Ind{i % 5}" for i in range(len(syms))],
-            },
-            index=syms,
-        )
+        info = self.make_info(syms)
         payload = B.build_payload(frames, index_close, info, CFG, {"universe": len(syms), "fetched": len(syms)}, "2026-12-08T00:00:00+00:00")
         text = json.dumps(payload, allow_nan=False)  # NaNが混ざるとここで落ちる
         p = json.loads(text)
         s = p["series"]
         self.assertEqual(len(s["dates"]), 260)
-        for key in ("count", "eligible", "pct", "index", "div"):
+        for key in ("nh", "nl", "net", "net10", "eligible", "index", "div"):
             self.assertEqual(len(s[key]), 260)
-        self.assertEqual(p["summary"]["count"], s["count"][-1])
-        self.assertEqual(p["summary"]["count"], len(p["stocks"]))
-        rs_list = [x[3] for x in p["stocks"]]
-        self.assertEqual(rs_list, sorted(rs_list, reverse=True))
-        self.assertTrue(all(x[3] >= CFG["rs_min"] for x in p["stocks"]))
-        self.assertTrue(all(x[8] >= 1 for x in p["stocks"]))  # 継続日数は最低1
-        self.assertTrue(p["stocks"][0][1].startswith("Company "))
-        self.assertNotIn("Common Stock", p["stocks"][0][1])
+        self.assertEqual(p["summary"]["nh"], s["nh"][-1])
+        self.assertEqual(p["summary"]["nl"], s["nl"][-1])
+        self.assertEqual(p["summary"]["net"], s["nh"][-1] - s["nl"][-1])
+        self.assertEqual(p["summary"]["net"], s["net"][-1])
+        self.assertEqual(p["summary"]["nh"], len(p["highs"]))  # 一覧は当日の新高値すべて（上限未満のとき）
+        self.assertEqual(p["summary"]["nl"], len(p["lows"]))
+        self.assertGreater(p["summary"]["nh"] + p["summary"]["nl"], 0)
+        hs = [x[3] for x in p["highs"]]
+        self.assertEqual(hs, sorted(hs, reverse=True))  # 新高値はRSの強い順
+        ls = [x[3] for x in p["lows"]]
+        self.assertEqual(ls, sorted(ls))  # 新安値はRSの弱い順
+        row = (p["highs"] or p["lows"])[0]
+        self.assertEqual(len(row), 8)
+        self.assertTrue(row[1].startswith("Company "))
+        self.assertNotIn("Common Stock", row[1])
+        self.assertTrue(row[2].startswith("業種"))
         self.assertEqual(p["asof"], s["dates"][-1])
         self.assertIn("reason", p["summary"]["divergence"])
         self.assertGreater(len(p["industries"]["rows"]), 0)
+        self.assertTrue(p["industries"]["rows"][0]["name"].startswith("業種"))
+        self.assertTrue(p["industries"]["rows"][0]["name_en"].startswith("Industry"))
+        self.assertEqual(p["schema"], 2)
+        self.assertNotIn("count", p["summary"])  # 旧版の項目は残らない
+
+    def test_list_is_capped(self):
+        close, high, low, vol = synthetic_universe(seed=5, n_days=520)
+        frames = {"close": close, "high": high, "low": low, "volume": vol}
+        index_close = pd.Series(np.linspace(4000, 5200, len(close)), index=close.index)
+        info = self.make_info(list(close.columns))
+        with mock.patch.dict(B.LIST_MAX, {"highs": 2, "lows": 1}):
+            p = B.build_payload(frames, index_close, info, CFG, {}, "2026-12-08T00:00:00+00:00")
+        self.assertLessEqual(len(p["highs"]), 2)
+        self.assertLessEqual(len(p["lows"]), 1)
 
     def test_zero_price_and_infinite_values_do_not_break_the_payload(self):
         close, high, low, vol = synthetic_universe(seed=6, n_days=520)
@@ -328,7 +400,7 @@ class Payload(unittest.TestCase):
         frames = {"close": close, "high": high, "low": low, "volume": vol}
         index_close = pd.Series(np.linspace(4000, 5200, len(close)), index=close.index)
         syms = list(close.columns)
-        info = pd.DataFrame({"name": syms, "sector": ["S"] * len(syms), "industry": [f"Ind{i % 5}" for i in range(len(syms))]}, index=syms)
+        info = pd.DataFrame({"name": syms, "sector": ["S"] * len(syms), "industry": [f"Ind{i % 5}" for i in range(len(syms))]}, index=syms)  # industry_en なしでも動く
         payload = B.build_payload(frames, index_close, info, CFG, {}, "2026-12-08T00:00:00+00:00")
         json.dumps(payload, allow_nan=False)  # 例外にならない
         self.assertFalse(B.compute_core(close, high, low, vol, CFG)["eligible"]["T05"].iloc[-1])
@@ -346,6 +418,7 @@ class Payload(unittest.TestCase):
             B.merge_cfg({"nope": 1})
         cfg = json.loads((Path(__file__).resolve().parent.parent / "config.json").read_text(encoding="utf-8"))
         B.merge_cfg(cfg["breadth"])  # 本物の設定ファイルが受理される
+        B.merge_cfg({"rs_min": 70, "ma_trend_days": 21})  # 旧版の項目が残っていても受理（無視）される
 
 
 if __name__ == "__main__":

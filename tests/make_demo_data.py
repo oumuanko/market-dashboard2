@@ -2,7 +2,7 @@
 
 使い方: python tests/make_demo_data.py <出力フォルダ>
   <出力フォルダ>/market.json  指数のDD/FTD判定（急落・反発・分配日の連続を含む乱数列）
-  <出力フォルダ>/breadth.json 全米国株のトレンドテンプレート・業種RS（終盤に「指数は高値圏なのに広がりが落ちる」場面を含む）
+  <出力フォルダ>/breadth.json 全米国株の新高値・新安値（NH-NL）・業種RS（終盤に「指数は高値圏なのに広がりが落ちる」場面を含む）
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import breadth as B  # noqa: E402
+import universe as U  # noqa: E402
 from update_market import build_payload  # noqa: E402
 
 
@@ -41,13 +42,15 @@ def synthetic(seed: int, n: int = 1300, start_price: float = 4000.0) -> pd.DataF
     )
 
 
+# Nasdaqスクリーナーの実際の表記（英語）。最後の1つは対応表にない名前（画面の「日本語にできなかった業種」表示の確認用）
 INDUSTRIES = [
-    "Semiconductors", "Software: Prepackaged", "Biotechnology: Biological Products", "Medical Devices", "Pharmaceutical Preparations",
-    "Banks: Major Regional", "Insurance: Property-Casualty", "Oil & Gas Production", "Electric Utilities", "Aerospace & Defense",
-    "Auto Manufacturing", "Retail: Specialty", "Restaurants", "Real Estate Investment Trusts", "Telecommunications Equipment",
-    "Internet Services", "Computer Software: Services", "Steel & Iron Ore", "Gold & Silver Ores", "Airlines",
-    "Medical Specialties", "Business Services", "Engineering & Construction", "Packaged Foods", "Cloud Infrastructure",
-    "Electronic Components", "Specialty Chemicals", "Education Services", "Trucking", "Water Utilities",
+    "Semiconductors", "Computer Software: Prepackaged Software", "Biotechnology: Biological Products (No Diagnostic Substances)", "Medical/Dental Instruments", "Major Pharmaceuticals",
+    "Major Banks", "Property-Casualty Insurers", "Oil & Gas Production", "Electric Utilities: Central", "Aerospace",
+    "Auto Manufacturing", "Other Specialty Stores", "Restaurants", "Real Estate Investment Trusts", "Telecommunications Equipment",
+    "Internet and Information Services", "Computer Software: Programming Data Processing", "Steel/Iron Ore", "Precious Metals", "Air Freight/Delivery Services",
+    "Medical Specialities", "Business Services", "Engineering & Construction", "Packaged Foods", "EDP Services",
+    "Electronic Components", "Specialty Chemicals", "Educational Services", "Trucking Freight/Courier Services", "Water Supply",
+    "Quantum Computing Hardware",
 ]
 
 
@@ -79,16 +82,11 @@ def synthetic_breadth(seed: int = 5, n_days: int = 780, n_stocks: int = 900):
     w = rng.lognormal(0, 1, n_stocks) * np.where(np.isin(ind_of, list(leaders)), 6.0, 1.0)  # 指数は先導業種の比重が大きい
     index_close = pd.Series((close * w).sum(axis=1).to_numpy(), index=cal)
     index_close = index_close / index_close.iloc[0] * 4000.0
-    sectors = {i: ("Technology" if i in (0, 1, 15, 24, 25) else "Health Care" if i in (2, 3, 4, 20) else "Other") for i in range(len(INDUSTRIES))}
-    info = pd.DataFrame(
-        {
-            "name": [f"Demo Company {s[1:]} Inc. - Common Stock" for s in syms],
-            "sector": [sectors[i] for i in ind_of],
-            "industry": [INDUSTRIES[i] for i in ind_of],
-        },
-        index=syms,
-    )
-    frames = {"close": close, "high": high, "low": low, "volume": vol}
+    sectors = {i: ("Technology" if i in (0, 1, 15, 16, 24, 25, 30) else "Health Care" if i in (2, 3, 4, 20) else "Finance" if i in (5, 6, 13) else "Industrials") for i in range(len(INDUSTRIES))}
+    directory = {s: f"Demo Company {s[1:]} Inc. - Common Stock" for s in syms}
+    screener = {s: {"name": "", "sector": sectors[i], "industry": INDUSTRIES[i]} for s, i in zip(syms, ind_of)}
+    info = U.build_info(directory, screener)  # 本番と同じ処理で日本語にする
+    frames = {"close": close, "high": high, "low": low, "volume": vol, "real": pd.DataFrame(True, index=cal, columns=syms)}
     return frames, index_close, info
 
 
@@ -107,11 +105,11 @@ def main() -> None:
 
     f, idx, info = synthetic_breadth()
     bcfg = B.merge_cfg(cfg.get("breadth"))
-    meta = {"universe": 5596, "fetched": len(info), "coverage_pct": 100.0, "screener_rows": len(info), "industry_known": len(info), "timed_out": False, "failed_chunks": 0, "seconds": 0.0}
+    meta = {"universe": 5596, "fetched": len(info), "coverage_pct": 100.0, "screener_rows": len(info), "industry_known": len(info), "untranslated": U.untranslated(info), "timed_out": False, "failed_chunks": 0, "seconds": 0.0}
     bp = B.build_payload(f, idx, info, bcfg, meta, now.isoformat(timespec="seconds"))
     (out_dir / "breadth.json").write_text(json.dumps(bp, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     s = bp["summary"]
-    print("breadth", bp["asof"], f"TT {s['count']}/{s['eligible']} ({s['pct']}%)", "divergence:", s["divergence"]["on"], s["divergence"]["reason"])
+    print("breadth", bp["asof"], f"新高値{s['nh']} 新安値{s['nl']} 差{s['net']:+d} 10日平均{s['net10']} 母集団{s['eligible']}", "divergence:", s["divergence"]["on"], s["divergence"]["reason"])
     print("industries", len(bp["industries"]["rows"]), "top:", [r["name"] for r in bp["industries"]["rows"][:3]])
 
 

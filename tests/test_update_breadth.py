@@ -95,9 +95,37 @@ class Universe(unittest.TestCase):
 
     def test_build_info_joins_and_tolerates_missing_industry(self):
         info = U.build_info({"AAPL": "Apple Inc. - Common Stock", "ZZZ": "Zed"}, {"AAPL": {"name": "x", "sector": "Technology", "industry": "Computer Manufacturing"}})
-        self.assertEqual(info.loc["AAPL", "industry"], "Computer Manufacturing")
+        self.assertEqual(info.loc["AAPL", "industry"], "コンピューター製造")  # 日本語に直る
+        self.assertEqual(info.loc["AAPL", "industry_en"], "Computer Manufacturing")  # 原語も残る
+        self.assertEqual(info.loc["AAPL", "sector"], "テクノロジー")
         self.assertEqual(info.loc["ZZZ", "industry"], "")
         self.assertEqual(info.loc["AAPL", "name"], "Apple Inc. - Common Stock")
+
+    def test_unknown_industry_stays_english_and_is_reported(self):
+        scr = {
+            "A": {"name": "", "sector": "Technology", "industry": "Quantum Basket Weaving"},
+            "B": {"name": "", "sector": "Technology", "industry": "Quantum Basket Weaving"},
+            "C": {"name": "", "sector": "Mystery Sector", "industry": "Another New One"},
+            "D": {"name": "", "sector": "Finance", "industry": "Major Banks"},
+            "E": {"name": "", "sector": "n/a", "industry": "n/a"},
+        }
+        info = U.build_info({k: k for k in scr}, scr)
+        self.assertEqual(info.loc["A", "industry"], "Quantum Basket Weaving")  # 英語のまま表示
+        self.assertEqual(info.loc["C", "sector"], "Mystery Sector")
+        self.assertEqual(info.loc["D", "industry"], "大手銀行")
+        self.assertEqual(info.loc["E", "industry"], "")  # n/a は空
+        self.assertEqual(U.untranslated(info), ["Quantum Basket Weaving", "Another New One"])  # 銘柄数の多い順
+
+    def test_spacs_are_dropped_by_name_or_industry(self):
+        directory = {
+            "AAA": "Alpha Acquisition Corp. - Class A Ordinary Shares",
+            "BBB": "Beta Holdings Inc. - Common Stock",
+            "CCC": "Gamma Capital Corp - Common Stock",
+            "DDD": "Delta Co - Common Stock",
+        }
+        screener = {"CCC": {"name": "", "sector": "Finance", "industry": "Blank Checks"}, "DDD": {"name": "", "sector": "Technology", "industry": "Semiconductors"}}
+        self.assertEqual(sorted(U.drop_spacs(directory, screener)), ["BBB", "DDD"])
+        self.assertFalse(U.is_spac("Acquisition Strategies Group Inc", ""))  # 名前に acquisition があるだけでは除かない
 
 
 def walk(n, seed, start=40.0, drift=0.0005, vol=1_000_000.0):
@@ -184,7 +212,12 @@ def make_world(n_syms=60, n_days=530):
     nas = "Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares\n" + "\n".join(
         f"{s}|{s} Corp - Common Stock|Q|N|N|100|N|N" for s in syms) + "\nFile Creation Time: 1206202621:00|||||||\n"
     oth = "ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol\nFile Creation Time: 1206202621:00|||||||\n"
-    scr = json.dumps({"data": {"rows": [{"symbol": s, "name": f"{s} Corp", "sector": "Tech" if i % 2 else "Health", "industry": f"Ind{i % 4}"} for i, s in enumerate(syms)]}})
+    inds = ["Semiconductors", "Major Banks", "Biotechnology: Pharmaceutical Preparations", "Totally New Industry"]
+    rows = [{"symbol": s, "name": f"{s} Corp", "sector": "Technology" if i % 2 else "Health Care", "industry": inds[i % 4]} for i, s in enumerate(syms)]
+    # SPAC（名前で除かれるもの・業種「Blank Checks」で除かれるもの）。株価は取りに行かない
+    nas = nas.replace("File Creation Time", "ZSPA|Zed Acquisition Corp. - Class A Ordinary Shares|Q|N|N|100|N|N\nZSPB|Zed Capital Holdings - Common Stock|Q|N|N|100|N|N\nFile Creation Time", 1)
+    rows.append({"symbol": "ZSPB", "name": "Zed Capital", "sector": "Finance", "industry": "Blank Checks"})
+    scr = json.dumps({"data": {"rows": rows}})
 
     def get(url):
         if "nasdaqlisted" in url:
@@ -222,7 +255,12 @@ class RunEndToEnd(unittest.TestCase):
         self.assertEqual(len(p["series"]["dates"]), 260)
         self.assertEqual(p["summary"]["eligible"], len(syms))
         self.assertGreater(len(p["industries"]["rows"]), 0)
-        self.assertEqual(p["summary"]["count"], len(p["stocks"]))
+        self.assertEqual(p["summary"]["nh"], len(p["highs"]))
+        self.assertEqual(p["meta"]["untranslated"], ["Totally New Industry"])  # 日本語にできなかった業種名は残る
+        names = {r["name"] for r in p["industries"]["rows"]}
+        self.assertTrue({"半導体", "大手銀行", "バイオ・医薬品", "Totally New Industry"} <= names)
+        self.assertNotIn("ZSPA", [x[0] for x in p["highs"] + p["lows"]])
+        self.assertEqual(p["industries"]["rows"][0]["sector"] in ("テクノロジー", "ヘルスケア"), True)
 
     def test_too_few_prices_is_error_not_silent_garbage(self):
         get, dl, idx, syms = make_world()

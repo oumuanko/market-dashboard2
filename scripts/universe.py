@@ -11,6 +11,8 @@ from typing import Callable
 
 import pandas as pd
 
+import ja_names
+
 UA = "Mozilla/5.0 (compatible; market-dashboard/1.0)"
 DIR_HOSTS = ["https://www.nasdaqtrader.com/dynamic/SymDir", "http://ftp.nasdaqtrader.com/dynamic/SymDir"]
 SCREENER_URLS = [
@@ -21,6 +23,8 @@ MIN_DIRECTORY = 1000  # 銘柄一覧がこれより少ないときは取得失�
 MIN_SCREENER = 1000  # 業種付き一覧がこれ以上取れたら、それ以上は試さない
 # 普通株・ADR以外（ワラント・権利・ユニット・社債・優先株・ファンド）を名前から除く
 _EXCLUDE = re.compile(r"\b(warrants?|rights?|units?|notes?|preferred|fund|debentures?|subordinated)\b", re.I)
+# 白紙小切手会社（SPAC）。株価が10ドル前後で動かず、52週高値・安値の数を歪めるので除く
+_SPAC_NAME = re.compile(r"\bacquisition\s+(corp|corporation|company|co|ltd|limited|inc|holdings)\b", re.I)
 
 
 def http_get(url: str, timeout: int = 40) -> str:
@@ -103,9 +107,32 @@ def load_screener(get: Callable[[str], str] = http_get) -> dict[str, dict[str, s
     return best
 
 
+def is_spac(name: str, industry_en: str = "") -> bool:
+    return (industry_en or "").strip().lower() == "blank checks" or bool(_SPAC_NAME.search(name or ""))
+
+
+def drop_spacs(directory: dict[str, str], screener: dict[str, dict[str, str]]) -> dict[str, str]:
+    return {sym: nm for sym, nm in directory.items() if not is_spac(nm, screener.get(sym, {}).get("industry", ""))}
+
+
 def build_info(directory: dict[str, str], screener: dict[str, dict[str, str]]) -> pd.DataFrame:
+    """業種・セクターは日本語に直す。直せない名前は英語のまま残し（industry_en と同じ値）、一覧は untranslated で調べる。"""
     rows = {}
     for sym, name in directory.items():
         s = screener.get(sym, {})
-        rows[sym] = {"name": name or s.get("name", ""), "sector": s.get("sector", ""), "industry": s.get("industry", "")}
-    return pd.DataFrame.from_dict(rows, orient="index", columns=["name", "sector", "industry"])
+        sec_en, ind_en = s.get("sector", ""), s.get("industry", "")
+        sec_ja, ind_ja = ja_names.sector_ja(sec_en), ja_names.industry_ja(ind_en)
+        rows[sym] = {
+            "name": name or s.get("name", ""),
+            "sector": sec_en if sec_ja is None else sec_ja,
+            "industry": ind_en if ind_ja is None else ind_ja,
+            "sector_en": sec_en,
+            "industry_en": ind_en,
+        }
+    return pd.DataFrame.from_dict(rows, orient="index", columns=["name", "sector", "industry", "sector_en", "industry_en"])
+
+
+def untranslated(info: pd.DataFrame) -> list[str]:
+    """日本語にできなかった業種名（英語）。取得できた銘柄のうち、この名前の銘柄数が多い順。"""
+    bad = info[(info["industry_en"] != "") & info["industry_en"].map(lambda x: ja_names.industry_ja(x) is None)]
+    return bad["industry_en"].value_counts().index.tolist()

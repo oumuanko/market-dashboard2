@@ -105,6 +105,7 @@ footer p { margin: 0 0 6px; }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--blue); font-weight: 700; }
 .tabs button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .view[hidden] { display: none !important; }
+@media (max-width: 480px) { .tabs { gap: 0; } .tabs button { padding: 8px 9px; font-size: 13px; } }
 .band[data-c="gray"] { --c: var(--sub); }
 .stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 600px) { .stats.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -139,9 +140,13 @@ table.data td.name { max-width: 220px; overflow: hidden; text-overflow: ellipsis
 tr.detail td { text-align: left; white-space: normal; background: var(--panel-2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 4px; }
 .chips a { font-size: 12px; color: var(--text); text-decoration: none; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); }
-.chips a.tt { border-color: var(--blue); }
+.chips a.nh { border-color: var(--blue); }
 .chips a:hover { text-decoration: underline; }
 .sub-note { color: var(--sub); font-size: 13px; margin: 8px 0 0; }
+.seg { display: inline-flex; gap: 4px; }
+table.recent td, table.recent th { padding: 4px 8px; }
+.chart.mid { height: 440px; }
+@media (max-width: 600px) { .chart.mid { height: 400px; } }
 .show-sm { display: none; }
 @media (max-width: 600px) {
   .show-sm { display: inline; }
@@ -165,16 +170,16 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
   <div id="stale" class="stale" hidden></div>
   <nav class="tabs" role="tablist" aria-label="表示の切り替え">
     <button type="button" role="tab" id="tab-index" aria-controls="view-index" aria-selected="true">指数（DD・FTD）</button>
-    <button type="button" role="tab" id="tab-tt" aria-controls="view-tt" aria-selected="false" tabindex="-1">トレンドテンプレート</button>
+    <button type="button" role="tab" id="tab-nh" aria-controls="view-nh" aria-selected="false" tabindex="-1">新高値・新安値</button>
     <button type="button" role="tab" id="tab-ind" aria-controls="view-ind" aria-selected="false" tabindex="-1">業種の強さ</button>
   </nav>
   <section id="view-index" class="view" role="tabpanel" aria-labelledby="tab-index">
     <main id="app" class="grid"></main>
     <details class="rules" id="rules"><summary>判定ルール（moomoo版の式をそのまま移植）</summary><div id="rules-body"></div></details>
   </section>
-  <section id="view-tt" class="view" role="tabpanel" aria-labelledby="tab-tt" hidden>
-    <div id="tt-body"><p class="empty">読み込み中…</p></div>
-    <details class="rules" id="tt-rules" hidden><summary>集計ルール</summary><div id="tt-rules-body"></div></details>
+  <section id="view-nh" class="view" role="tabpanel" aria-labelledby="tab-nh" hidden>
+    <div id="nh-body"><p class="empty">読み込み中…</p></div>
+    <details class="rules" id="nh-rules" hidden><summary>集計ルール</summary><div id="nh-rules-body"></div></details>
   </section>
   <section id="view-ind" class="view" role="tabpanel" aria-labelledby="tab-ind" hidden>
     <div id="ind-body"><p class="empty">読み込み中…</p></div>
@@ -434,7 +439,7 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     }
   }
 
-  // ===================== 全米国株（トレンドテンプレート・業種） =====================
+  // ===================== 全米国株（新高値・新安値、業種） =====================
   var INDEX_NAMES = { "^GSPC": "S&P 500", "^IXIC": "Nasdaq Composite" };
   var GRAY = [43, 52, 65], STRONG = [79, 156, 255], WEAK = [176, 74, 73];
 
@@ -471,7 +476,7 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     };
   }
 
-  // 上段＝指数、中段＝TT該当率、下段＝乖離（警戒）の帯。3段とも同じ時間軸。
+  // 上段＝指数、中段＝新高値−新安値（棒）と10日平均（線）、下段＝乖離（警戒）の帯。3段とも同じ時間軸。
   function buildBreadthChart(host, hoverBox, bd) {
     var ser = bd.series, n = ser.dates.length, name = INDEX_NAMES[bd.params.index_symbol] || bd.params.index_symbol;
     var byDate = {};
@@ -479,11 +484,12 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     var chart = LW.createChart(host, chartOptions());
     var idx = chart.addSeries(LW.LineSeries, { color: "#e6ebf1", lineWidth: 2, priceLineVisible: false }, 0);
     idx.setData(pts(ser.dates, ser.index));
-    var pct = chart.addSeries(LW.LineSeries, {
-      color: COLORS.blue, lineWidth: 2, priceLineVisible: false,
-      priceFormat: { type: "custom", formatter: function (v) { return v.toFixed(0) + "%"; }, minMove: 0.1 }
-    }, 1);
-    pct.setData(pts(ser.dates, ser.pct));
+    var signed = { type: "custom", formatter: function (v) { return (v > 0 ? "+" : "") + Math.round(v); }, minMove: 1 };
+    var net = chart.addSeries(LW.HistogramSeries, { priceFormat: signed, priceLineVisible: false, lastValueVisible: false }, 1);
+    net.setData(ser.dates.map(function (d, i) { return ser.net[i] == null ? null : { time: d, value: ser.net[i], color: ser.net[i] >= 0 ? "#3f78bf" : "#b04a49" }; }).filter(Boolean));
+    net.createPriceLine({ price: 0, color: "#68737f", lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+    var ma = chart.addSeries(LW.LineSeries, { color: COLORS.yellow, lineWidth: 2, priceFormat: signed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, 1);
+    ma.setData(pts(ser.dates, ser.net10));
     var band = chart.addSeries(LW.HistogramSeries, {
       priceScaleId: "",
       priceFormat: { type: "custom", formatter: function () { return ""; }, minMove: 1 },
@@ -493,12 +499,14 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     band.setData(ser.dates.map(function (d, i) { return { time: d, value: 1, color: ser.div[i] ? COLORS.red : "#2b3441" }; }));
     band.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 } });
     var panes = chart.panes();
-    if (panes.length > 2) { panes[0].setStretchFactor(1); panes[1].setStretchFactor(0.7); panes[2].setStretchFactor(0.07); }
+    if (panes.length > 2) { panes[0].setStretchFactor(1); panes[1].setStretchFactor(0.85); panes[2].setStretchFactor(0.07); }
 
     function readout(i) {
       hoverBox.textContent = "";
       hoverBox.appendChild(h("span", null, h("b", { text: md(ser.dates[i]) }), "　" + name + " " + fmt(ser.index[i])));
-      hoverBox.appendChild(h("span", { text: "該当 " + num(ser.count[i]) + " / " + num(ser.eligible[i]) + "銘柄（" + (ser.pct[i] == null ? "–" : ser.pct[i].toFixed(1) + "%") + "）" }));
+      hoverBox.appendChild(h("span", { text: "新高値 " + num(ser.nh[i]) + "　新安値 " + num(ser.nl[i]) }));
+      hoverBox.appendChild(h("span", null, "差 ", h("b", { text: sint(ser.net[i]) }), "　10日平均 " + (ser.net10[i] == null ? "–" : sint(Math.round(ser.net10[i])))));
+      hoverBox.appendChild(h("span", { text: "母集団 " + num(ser.eligible[i]) + "銘柄" }));
       hoverBox.appendChild(h("span", null, h("i", { class: "dot", style: "background:" + (ser.div[i] ? COLORS.red : "#4a5564") }), ser.div[i] ? "乖離：警戒" : "乖離：なし"));
     }
     readout(n - 1);
@@ -511,23 +519,25 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     return setRange;
   }
 
+  // 一覧の列：[ティッカー, 銘柄名, 業種, RS, 終値, 前日比%, 出来高比, 20日騰落%]
   var STOCK_COLS = [
     { i: 0, label: "ティッカー", cls: "l", sort: true, dir: 1 },
     { i: 1, label: "銘柄名", cls: "l hide-sm" },
-    { i: 2, label: "業種", cls: "l hide-md" },
+    { i: 2, label: "業種", cls: "l hide-md", sort: true, dir: 1 },
     { i: 3, label: "RS", cls: "", sort: true, dir: -1 },
     { i: 4, label: "終値", cls: "hide-sm" },
-    { i: 5, label: "高値から", cls: "", sort: true, dir: -1 },
-    { i: 6, label: "50日線から", cls: "hide-sm", sort: true, dir: -1 },
-    { i: 7, label: "20日", cls: "", sort: true, dir: -1 },
-    { i: 8, label: "継続", cls: "", sort: true, dir: -1 }
+    { i: 5, label: "前日比", cls: "", sort: true, dir: -1 },
+    { i: 6, label: "出来高比", cls: "", sort: true, dir: -1 },
+    { i: 7, label: "20日", cls: "hide-sm", sort: true, dir: -1 }
   ];
+  var VOL_HI = 1.5;
 
-  function buildStockTable(stocks) {
-    var st = { i: 3, dir: -1, q: "", fresh: false, limit: 100 };
+  // stocks: 一覧、firstDir: 初期のRS並び（新高値は強い順＝-1、新安値は弱い順＝1）、kind: "h"（新高値）か "l"（新安値）
+  function buildStockTable(stocks, firstDir, kind) {
+    var st = { i: 3, dir: firstDir, q: "", vol: false, limit: 100 };
     var wrap = h("div");
     var search = h("input", { type: "search", placeholder: "ティッカー・銘柄名・業種で絞り込み", "aria-label": "銘柄を絞り込む" });
-    var fresh = h("button", { type: "button", class: "chip", "aria-pressed": "false", text: "新規（継続5日以内）だけ" });
+    var volBtn = h("button", { type: "button", class: "chip", "aria-pressed": "false", text: "出来高が平均の" + VOL_HI + "倍以上だけ" });
     var count = h("span", { class: "sub" });
     var tbody = h("tbody"), headRow = h("tr"), more = h("button", { type: "button", class: "chip more", text: "さらに100銘柄表示" });
     STOCK_COLS.forEach(function (c) {
@@ -546,11 +556,12 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     function draw() {
       var q = st.q.trim().toLowerCase();
       var rows = stocks.filter(function (s) {
-        if (st.fresh && s[8] > 5) return false;
+        if (st.vol && !(s[6] >= VOL_HI)) return false;
         return !q || (s[0] + " " + s[1] + " " + s[2]).toLowerCase().indexOf(q) >= 0;
       });
       rows.sort(function (a, b) {
-        var x = st.i <= 2 ? String(a[st.i]) : numOrLow(a[st.i]), y = st.i <= 2 ? String(b[st.i]) : numOrLow(b[st.i]);
+        var text = st.i <= 2;
+        var x = text ? String(a[st.i]) : numOrLow(a[st.i]), y = text ? String(b[st.i]) : numOrLow(b[st.i]);
         var r = x < y ? -1 : x > y ? 1 : 0;
         return (r * st.dir) || (a[0] < b[0] ? -1 : 1);
       });
@@ -563,20 +574,19 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
           h("td", { class: "l hide-md", text: s[2] }),
           h("td", { text: num(s[3]) }),
           h("td", { class: "hide-sm", text: fmt(s[4]) }),
-          h("td", { class: s[5] >= -5 ? "up" : "", text: sgn(s[5], 1) }),
-          h("td", { class: "hide-sm", text: sgn(s[6], 1) }),
-          h("td", { class: s[7] == null ? "" : s[7] >= 0 ? "up" : "down", text: sgn(s[7], 1) }),
-          h("td", { text: s[8] >= 130 ? "130日+" : s[8] + "日" })
+          h("td", { class: s[5] == null ? "" : s[5] >= 0 ? "up" : "down", text: sgn(s[5], 1) }),
+          h("td", { class: s[6] != null && s[6] >= VOL_HI ? (kind === "h" ? "up" : "down") : "", text: s[6] == null ? "–" : "×" + s[6].toFixed(1) }),
+          h("td", { class: "hide-sm " + (s[7] == null ? "" : s[7] >= 0 ? "up" : "down"), text: sgn(s[7], 1) })
         ));
       });
-      if (!rows.length) tbody.appendChild(h("tr", null, h("td", { class: "l", colspan: "9", text: "条件に合う銘柄はない。" })));
+      if (!rows.length) tbody.appendChild(h("tr", null, h("td", { class: "l", colspan: "8", text: "条件に合う銘柄はない。" })));
       count.textContent = num(Math.min(rows.length, st.limit)) + "銘柄を表示（該当 " + num(rows.length) + "）";
       more.hidden = rows.length <= st.limit;
     }
     search.addEventListener("input", function () { st.q = search.value; st.limit = 100; draw(); });
-    fresh.addEventListener("click", function () { st.fresh = !st.fresh; fresh.setAttribute("aria-pressed", st.fresh ? "true" : "false"); st.limit = 100; draw(); });
+    volBtn.addEventListener("click", function () { st.vol = !st.vol; volBtn.setAttribute("aria-pressed", st.vol ? "true" : "false"); st.limit = 100; draw(); });
     more.addEventListener("click", function () { st.limit += 100; draw(); });
-    wrap.appendChild(h("div", { class: "toolbar" }, search, fresh, count));
+    wrap.appendChild(h("div", { class: "toolbar" }, search, volBtn, count));
     wrap.appendChild(h("div", { class: "tablewrap" }, h("table", { class: "data" }, h("thead", null, headRow), tbody)));
     wrap.appendChild(more);
     draw();
@@ -585,59 +595,98 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
 
   function noteBox(text) { return h("div", { class: "note", text: text }); }
 
-  function buildTTView(root, bd, market) {
+  // 直近10営業日の新高値・新安値（スマホではチャートに触れないので、数字をそのまま並べる）
+  function buildRecentTable(ser) {
+    var n = ser.dates.length, from = Math.max(0, n - 10);
+    var head = h("tr", null, h("th", { text: "日付" }), h("th", { text: "新高値" }), h("th", { text: "新安値" }), h("th", { text: "差" }), h("th", { text: "10日平均" }), h("th", { class: "hide-sm", text: "母集団" }), h("th", { text: "乖離" }));
+    var body = h("tbody");
+    for (var i = n - 1; i >= from; i--) {
+      body.appendChild(h("tr", null,
+        h("td", { text: md(ser.dates[i]) }),
+        h("td", { text: num(ser.nh[i]) }),
+        h("td", { text: num(ser.nl[i]) }),
+        h("td", { class: ser.net[i] == null ? "" : ser.net[i] >= 0 ? "up" : "down", text: sint(ser.net[i]) }),
+        h("td", { text: ser.net10[i] == null ? "–" : sint(Math.round(ser.net10[i])) }),
+        h("td", { class: "hide-sm", text: num(ser.eligible[i]) }),
+        h("td", { class: ser.div[i] ? "down" : "", text: ser.div[i] ? "警戒" : "–" })
+      ));
+    }
+    return h("div", { class: "tablewrap" }, h("table", { class: "recent" }, h("thead", null, head), body));
+  }
+
+  function buildNHView(root, bd, market) {
     root.textContent = "";
-    var s = bd.summary, m = bd.meta, pr = bd.params, dv = s.divergence;
+    var s = bd.summary, m = bd.meta, pr = bd.params, dv = s.divergence, ser = bd.series;
     var name = INDEX_NAMES[pr.index_symbol] || pr.index_symbol;
     var state = dv.on ? "red" : dv.near ? "blue" : "gray";
-    var label = dv.on ? "乖離：警戒（指数は高値圏・広がりは低下）" : dv.near ? "乖離なし（指数と広がりの歩調は揃っている）" : "判定対象外（指数が高値圏にない）";
-    var d20 = s.count_20d_ago == null ? null : s.count - s.count_20d_ago;
-    var dpt = s.pct_20d_ago == null ? null : s.pct - s.pct_20d_ago;
+    var label = dv.on ? "乖離：警戒（指数は高値圏・新高値−新安値は低下）" : dv.near ? "乖離なし（指数と新高値−新安値の歩調は揃っている）" : "判定対象外（指数が高値圏にない）";
+    var dnet = s.net10 == null || s.net10_20d_ago == null ? null : Math.round(s.net10 - s.net10_20d_ago);
 
-    var chartHost = h("div", { class: "chart tall", role: "img", "aria-label": "指数・トレンドテンプレート該当率・乖離の3段チャート" });
+    var chartHost = h("div", { class: "chart tall", role: "img", "aria-label": "指数・新高値マイナス新安値・乖離の3段チャート" });
     var hoverBox = h("div", { class: "hover" });
     var btns = [[63, "3か月"], [126, "6か月"], [252, "1年"]].map(function (p) {
       var b = h("button", { type: "button", "aria-pressed": p[0] === 126 ? "true" : "false", text: p[1] });
       b.dataset.bars = p[0];
       return b;
     });
-    var panel = h("section", { class: "panel", "aria-label": "トレンドテンプレート該当銘柄" },
-      h("div", { class: "head" }, h("h2", { text: "トレンドテンプレート該当銘柄" }), h("div", { class: "px sub", text: "データ " + md(bd.asof) + " 引け" })));
+    var panel = h("section", { class: "panel", "aria-label": "新高値・新安値（NH-NL）" },
+      h("div", { class: "head" }, h("h2", { text: "新高値・新安値（NH-NL）" }), h("div", { class: "px sub", text: "データ " + md(bd.asof) + " 引け" })));
     if (m.timed_out || m.coverage_pct < 90) panel.appendChild(noteBox("一部の銘柄を取得できなかった（取得率 " + m.coverage_pct + "%）。件数は目安として見ること。"));
     if (market && market.asof !== bd.asof) panel.appendChild(noteBox("全米国株の集計の最終日（" + md(bd.asof) + "）が、指数ページのデータ（" + md(market.asof) + "）と違う。"));
     panel.appendChild(h("div", { class: "band", "data-c": state }, h("div", { class: "label", text: label }), h("p", { class: "why", text: dv.reason })));
     panel.appendChild(h("div", { class: "stats four" },
-      stat("該当銘柄", num(s.count), "母集団 " + num(s.eligible) + "銘柄の " + (s.pct == null ? "–" : s.pct.toFixed(1)) + "%", true),
-      stat("20営業日前との差", sint(d20), dpt == null ? "" : "該当率 " + (dpt > 0 ? "+" : dpt < 0 ? "−" : "±") + Math.abs(dpt).toFixed(1) + "pt", true),
-      stat("今日の出入り", "+" + num(s.entries) + " / −" + num(s.exits), "新規 / 脱落", true),
-      stat(name + "の高値から", s.index_off_high_pct == null ? "–" : sgn(s.index_off_high_pct, 1), "直近60営業日の高値比", true)
+      stat("新高値 − 新安値", sint(s.net), "新高値 " + num(s.nh) + " − 新安値 " + num(s.nl), true),
+      stat("10日平均", s.net10 == null ? "–" : sint(Math.round(s.net10)), dnet == null ? "" : "20営業日前より " + sint(dnet), true),
+      stat("母集団", num(s.eligible), "銘柄（新高値は " + (s.eligible ? (s.nh / s.eligible * 100).toFixed(1) : "–") + "%）", true),
+      stat(name + "の高値から", s.index_off_high_pct == null ? "–" : sgn(s.index_off_high_pct, 1), "直近" + bd.fixed.DIV_LOOKBACK + "営業日の高値比", true)
     ));
-    panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "指数とトレンドテンプレート該当率" }), h("span", { class: "ranges" }, btns[0], btns[1], btns[2])));
+    panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "指数と新高値−新安値" }), h("span", { class: "ranges" }, btns[0], btns[1], btns[2])));
     panel.appendChild(hoverBox);
     panel.appendChild(chartHost);
     panel.appendChild(h("div", { class: "chart-legend" },
       h("span", null, h("i", { style: "background:#e6ebf1;height:3px" }), "上段：" + name),
-      h("span", null, h("i", { style: "background:" + COLORS.blue + ";height:3px" }), "中段：該当率（母集団に占める%）"),
+      h("span", null, h("i", { class: "sq", style: "background:#3f78bf" }), h("i", { class: "sq", style: "background:#b04a49" }), "中段の棒：その日の新高値−新安値（青＝プラス、赤＝マイナス）"),
+      h("span", null, h("i", { style: "background:" + COLORS.yellow + ";height:3px" }), "黄線：10日平均"),
       h("span", null, h("i", { class: "sq", style: "background:" + COLORS.red }), "下段の帯：赤＝乖離（警戒）の日")
     ));
-    panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "該当銘柄の一覧（RS順）" }), h("span", { text: "ティッカーはFinvizのページが開く" })));
-    panel.appendChild(buildStockTable(bd.stocks));
+    panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "直近10営業日" })));
+    panel.appendChild(buildRecentTable(ser));
+
+    // 当日の新高値・新安値の一覧（切り替え）
+    var highs = buildStockTable(bd.highs, -1, "h"), lows = buildStockTable(bd.lows, 1, "l");
+    lows.hidden = true;
+    var segH = h("button", { type: "button", class: "chip", "aria-pressed": "true", text: "新高値 " + num(s.nh) });
+    var segL = h("button", { type: "button", class: "chip", "aria-pressed": "false", text: "新安値 " + num(s.nl) });
+    function pick(showHighs) {
+      highs.hidden = !showHighs; lows.hidden = showHighs;
+      segH.setAttribute("aria-pressed", showHighs ? "true" : "false"); segL.setAttribute("aria-pressed", showHighs ? "false" : "true");
+    }
+    segH.addEventListener("click", function () { pick(true); });
+    segL.addEventListener("click", function () { pick(false); });
+    panel.appendChild(h("div", { class: "block-title" }, h("span", { text: md(bd.asof) + " の新高値・新安値の銘柄" }), h("span", { class: "seg" }, segH, segL)));
+    var cut = [];
+    if (s.nh > bd.highs.length) cut.push("新高値は" + num(s.nh) + "銘柄のうちRSの強い上位" + num(bd.highs.length) + "銘柄");
+    if (s.nl > bd.lows.length) cut.push("新安値は" + num(s.nl) + "銘柄のうちRSの弱い上位" + num(bd.lows.length) + "銘柄");
+    panel.appendChild(h("p", { class: "sub-note", text: "ティッカーを押すとFinvizのページが開く。出来高比＝当日出来高÷直近50日の平均。" + (cut.length ? "一覧に載るのは、" + cut.join("、") + "まで。" : "") }));
+    panel.appendChild(highs);
+    panel.appendChild(lows);
     root.appendChild(panel);
 
-    var rb = document.getElementById("tt-rules-body");
+    var rb = document.getElementById("nh-rules-body");
     rb.textContent = "";
     var fx = bd.fixed;
     var ul = h("ul");
     [
-      "母集団：株価" + pr.min_price + "ドル以上、" + fx.DV_N + "日平均売買代金" + (pr.min_dollar_volume / 1e6) + "百万ドル以上で、" + fx.YEAR_N + "営業日ぶんの値動きがある米国上場銘柄（ETF・ワラント・優先株・ファンドは除く。ADRは含む）。",
-      "RSレーティング：過去63・126・189・252営業日の騰落率を40%・20%・20%・20%で加重し、母集団の中で順位づけして1〜99にしたもの。IBDの公式値ではなく近似。",
-      "トレンドテンプレート（8条件をすべて満たす）：①終値が" + fx.MA_MID + "日線・" + fx.MA_LONG + "日線の上　②" + fx.MA_MID + "日線が" + fx.MA_LONG + "日線の上　③" + fx.MA_LONG + "日線が" + pr.ma_trend_days + "営業日前より上（上向き）　④" + fx.MA_SHORT + "日線が" + fx.MA_MID + "日線・" + fx.MA_LONG + "日線の上　⑤終値が" + fx.MA_SHORT + "日線の上　⑥終値が52週安値より" + fx.LOW_PCT + "%以上高い　⑦終値が52週高値から" + fx.HIGH_PCT + "%以内　⑧RSレーティングが" + pr.rs_min + "以上。",
-      "乖離（警戒）：" + name + "が直近" + fx.DIV_LOOKBACK + "営業日高値の" + pc(pr.div_index_near) + "%以内にあり、かつ該当率が直近" + fx.DIV_LOOKBACK + "営業日のピークの" + Math.round((1 - pr.div_breadth_drop) * 100) + "%以下まで低下した日。",
-      "継続：該当が連続している営業日数（130日で打ち止め）。新規＝継続5日以内。"
+      "新高値：その日の高値が、直近" + fx.YEAR_N + "営業日（52週）の高値に並ぶか上回った銘柄。新安値：その日の安値が、直近" + fx.YEAR_N + "営業日の安値に並ぶか下回った銘柄。ザラ場の高値・安値で判定する。",
+      "NH-NL（新高値−新安値）：新高値の数から新安値の数を引いた値。10日平均＝直近" + fx.NHNL_MA + "営業日の単純平均で、日々のぶれをならしたもの。プラスが大きいほど上昇が広い銘柄に及んでいる。",
+      "母集団：株価" + pr.min_price + "ドル以上、" + fx.DV_N + "日平均売買代金" + (pr.min_dollar_volume / 1e6) + "百万ドル以上で、" + fx.YEAR_N + "営業日ぶんの値動きがある米国上場銘柄（ETF・ワラント・優先株・ファンド・SPACは除く。ADRは含む）。この母集団の中だけで数える。",
+      "乖離（警戒）：" + name + "が直近" + fx.DIV_LOOKBACK + "営業日高値の" + pc(pr.div_index_near) + "%以内にあり、かつNH-NLの10日平均が直近" + fx.DIV_LOOKBACK + "営業日のピークの" + Math.round((1 - pr.div_breadth_drop) * 100) + "%以下まで低下した日（ピークが0以下のときは、10日平均が0以下の日）。指数が高値を更新しているのに、新高値の広がりがついてきていない状態を拾う。",
+      "RSレーティング（一覧と業種の順位に使う）：過去63・126・189・252営業日の騰落率を40%・20%・20%・20%で加重し、母集団の中で順位づけして1〜99にしたもの。IBDの公式値ではなく近似。",
+      "取引のなかった日（前日の値で埋めた日）は、新高値・新安値に数えない。"
     ].forEach(function (x) { ul.appendChild(h("li", { text: x })); });
     rb.appendChild(ul);
-    rb.appendChild(h("p", { text: "現在上場している銘柄だけで過去を計算するため、上場廃止になった銘柄は入らず、過去の該当数は実際よりやや多めに出る。しきい値はリポジトリの config.json の breadth で変更できる。" }));
-    document.getElementById("tt-rules").hidden = false;
+    rb.appendChild(h("p", { text: "現在上場している銘柄だけで過去を計算するため、上場廃止になった銘柄（その多くは新安値側）が入らず、過去のNH-NLは実際よりやや高めに出る。しきい値はリポジトリの config.json の breadth で変更できる。" }));
+    document.getElementById("nh-rules").hidden = false;
 
     return function () {
       var setRange = buildBreadthChart(chartHost, hoverBox, bd);
@@ -654,8 +703,8 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     { key: "rank", label: "順位順", cmp: function (a, b) { return a.rank - b.rank; } },
     { key: "d20", label: "20日で上昇", cmp: function (a, b) { return numOrLow(b.d20) - numOrLow(a.d20) || a.rank - b.rank; } },
     { key: "d5", label: "5日で上昇", cmp: function (a, b) { return numOrLow(b.d5) - numOrLow(a.d5) || a.rank - b.rank; } },
-    { key: "tt", label: "TT率", cmp: function (a, b) { return b.tt_rate - a.tt_rate || a.rank - b.rank; } },
-    { key: "nh", label: "新高値圏率", cmp: function (a, b) { return b.nh_rate - a.nh_rate || a.rank - b.rank; } }
+    { key: "net", label: "新高値−新安値", cmp: function (a, b) { return (b.nh - b.nl) - (a.nh - a.nl) || a.rank - b.rank; } },
+    { key: "near", label: "高値圏の割合", cmp: function (a, b) { return b.near_rate - a.near_rate || a.rank - b.rank; } }
   ];
 
   function deltaTd(n, cls) {
@@ -672,8 +721,10 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
       panel.appendChild(h("p", { class: "empty", text: "業種の情報を取得できなかったため、業種別の集計はない。（業種付きの銘柄一覧が取れなかった可能性がある）" }));
       return;
     }
+    var miss = bd.meta.untranslated || [];
+    if (miss.length) panel.appendChild(noteBox("日本語の対応表にない業種名が" + miss.length + "件ある（英語のまま表示している）：" + miss.join(" ／ ") + "。この名前を知らせてもらえれば、日本語に直す。"));
     if (bd.meta.industry_known < bd.meta.fetched * 0.7) panel.appendChild(noteBox("業種が分かる銘柄は " + num(bd.meta.industry_known) + "/" + num(bd.meta.fetched) + " 銘柄だけ。業種の順位は目安として見ること。"));
-    panel.appendChild(h("p", { class: "sub-note", text: "業種（Nasdaq分類）ごとに、母集団の銘柄のRSレーティング平均で順位づけ。所属銘柄が" + pr.min_industry_members + "銘柄未満の業種は除く。順位の変化は ▲が上昇、▼が下降。行を押すと、その業種のRS上位銘柄が開く。" }));
+    panel.appendChild(h("p", { class: "sub-note", text: "業種（Nasdaq分類を日本語にしたもの）ごとに、母集団の銘柄のRSレーティング平均で順位づけ。所属銘柄が" + pr.min_industry_members + "銘柄未満の業種は除く。順位の変化は ▲が上昇、▼が下降。行を押すと、その業種のRS上位銘柄が開く。" }));
 
     var st = { sort: "rank", open: {} };
     var chips = IND_SORTS.map(function (s) {
@@ -685,7 +736,7 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     panel.appendChild(h("div", { class: "toolbar" }, h("span", { class: "sub", text: "並べ替え：" }), chips[0], chips[1], chips[2], chips[3], chips[4], count));
 
     var tbody = h("tbody");
-    var heads = [["順位", "l"], ["業種", "l"], ["銘柄数", "hide-sm"], ["RS平均", ""], ["5日", "hide-sm"], ["20日", ""], ["TT率", "hide-sm"], ["新高値圏", "hide-sm"], ["20日騰落", "hide-sm"], ["順位の推移（26週・右が最新）", "", "26週"]];
+    var heads = [["順位", "l"], ["業種", "l"], ["銘柄数", "hide-sm"], ["RS平均", ""], ["5日", "hide-sm"], ["20日", ""], ["新高値", "hide-sm"], ["新安値", "hide-sm"], ["高値圏", "hide-sm"], ["20日騰落", "hide-sm"], ["順位の推移（26週・右が最新）", "", "26週"]];
     var headRow = h("tr");
     heads.forEach(function (x) {
       var th = h("th", { class: x[1] });
@@ -702,7 +753,7 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
       tbody.textContent = "";
       list.forEach(function (r) {
         var open = !!st.open[r.name];
-        var btn = h("button", { type: "button", class: "rowbtn", "aria-expanded": open ? "true" : "false" }, r.name, r.sector ? h("small", { text: r.sector }) : null);
+        var btn = h("button", { type: "button", class: "rowbtn", "aria-expanded": open ? "true" : "false", title: r.name_en || r.name }, r.name, r.sector ? h("small", { text: r.sector }) : null);
         btn.addEventListener("click", function () { st.open[r.name] = !st.open[r.name]; draw(); });
         var heat = h("div", { class: "heat", role: "img", "aria-label": r.name + "の順位の推移" });
         r.hist.forEach(function (rk, i) {
@@ -715,18 +766,19 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
           h("td", { class: "rscell" }, h("span", { class: "bar", style: "width:" + Math.max(0, Math.min(100, r.rs)) + "%" }), h("b", { text: r.rs.toFixed(1) })),
           deltaTd(r.d5, "hide-sm"),
           deltaTd(r.d20, ""),
-          h("td", { class: "hide-sm", text: r.tt_rate.toFixed(0) + "%" }),
-          h("td", { class: "hide-sm", text: r.nh_rate.toFixed(0) + "%" }),
+          h("td", { class: "hide-sm" + (r.nh > 0 ? " up" : ""), text: r.nh > 0 ? String(r.nh) : "–" }),
+          h("td", { class: "hide-sm" + (r.nl > 0 ? " down" : ""), text: r.nl > 0 ? String(r.nl) : "–" }),
+          h("td", { class: "hide-sm", text: r.near_rate.toFixed(0) + "%" }),
           h("td", { class: "hide-sm " + (r.perf20 == null ? "" : r.perf20 >= 0 ? "up" : "down"), text: sgn(r.perf20, 1) }),
           h("td", null, heat)
         ));
         if (open) {
           var chipsBox = h("div", { class: "chips" });
           r.top.forEach(function (t) {
-            chipsBox.appendChild(h("a", { class: t[2] ? "tt" : "", href: finviz(t[0]), target: "_blank", rel: "noopener", text: t[0] + " " + t[1] }));
+            chipsBox.appendChild(h("a", { class: t[2] ? "nh" : "", href: finviz(t[0]), target: "_blank", rel: "noopener", text: t[0] + " " + t[1] }));
           });
-          tbody.appendChild(h("tr", { class: "detail" }, h("td", { colspan: "10" },
-            h("div", { class: "sub", text: "RS上位の銘柄（枠つき＝トレンドテンプレート該当）" }), chipsBox)));
+          tbody.appendChild(h("tr", { class: "detail" }, h("td", { colspan: "11" },
+            h("div", { class: "sub", text: "RS上位の銘柄（枠つき＝今日の新高値）" + (r.name_en && r.name_en !== r.name ? "　原語：" + r.name_en : "") }), chipsBox)));
         }
       });
     }
@@ -738,11 +790,11 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     [
       "RS平均：業種に属する母集団の銘柄の、RSレーティング（1〜99）の平均。この値の高い順が順位。",
       "5日・20日：その営業日数前の順位との差。▲は順位が上がった数、▼は下がった数。",
-      "TT率：業種の母集団のうち、トレンドテンプレートに該当する銘柄の割合。新高値圏＝終値が52週高値の" + (100 - bd.fixed.NEAR_HIGH_PCT) + "%以上の銘柄の割合。20日騰落は中央値。",
+      "新高値・新安値：今日、その業種の母集団の中で52週高値・52週安値を更新した銘柄の数。高値圏＝終値が52週高値の" + (100 - bd.fixed.NEAR_HIGH_PCT) + "%以上にいる銘柄の割合。20日騰落は中央値。",
       "順位の推移：5営業日ごとに26週ぶんの順位を並べた帯。青が上位、灰色が中位、赤が下位。マウスを乗せると日付と順位が出る。"
     ].forEach(function (x) { ul.appendChild(h("li", { text: x })); });
     rb.appendChild(ul);
-    rb.appendChild(h("p", { text: "業種の分類名はNasdaqの英語表記のまま。母集団の条件とRSレーティングの作り方は「トレンドテンプレート」タブの集計ルールと同じ。" }));
+    rb.appendChild(h("p", { text: "業種の分類はNasdaqのもの（約150種）で、日本語名は当サイトの対応表による。行のボタンにマウスを乗せると英語の原語が出る。SPAC（白紙小切手会社）は除く。母集団の条件とRSレーティングの作り方は「新高値・新安値」タブの集計ルールと同じ。" }));
     document.getElementById("ind-rules").hidden = false;
   }
 
@@ -750,12 +802,13 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     var box = document.getElementById("breadth-meta");
     if (!bd || bd.error) return;
     var m = bd.meta;
-    box.textContent = "全米国株の集計：銘柄一覧 " + num(m.universe) + "件 → 取得 " + num(m.fetched) + "銘柄（" + m.coverage_pct + "%）／母集団 " + num(m.eligible_today) + "銘柄／業種あり " + num(m.industry_known) + "銘柄／所要 " + Math.round(m.seconds) + "秒　" + jst(bd.generated_at);
+    box.textContent = "全米国株の集計：銘柄一覧 " + num(m.universe) + "件（SPAC除外後）→ 取得 " + num(m.fetched) + "銘柄（" + m.coverage_pct + "%）／母集団 " + num(m.eligible_today) + "銘柄／業種あり " + num(m.industry_known) + "銘柄／所要 " + Math.round(m.seconds) + "秒　" + jst(bd.generated_at);
     box.hidden = false;
   }
 
   // ===================== 画面の切り替えと読み込み =====================
-  var VIEWS = ["index", "tt", "ind"];
+  var VIEWS = ["index", "nh", "ind"];
+  var ALIAS = { tt: "nh" };
   var ctx = { view: "index", builders: {}, built: {} };
 
   function show(view) {
@@ -779,13 +832,13 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
   }
 
   function renderBreadth(bd, market) {
-    var tt = document.getElementById("tt-body"), ind = document.getElementById("ind-body");
-    if (!bd || bd.error || bd.schema !== 1) {
+    var nh = document.getElementById("nh-body"), ind = document.getElementById("ind-body");
+    if (!bd || bd.error || bd.schema !== 2) {
       var why = !bd ? "まだ作られていない（GitHubのActionsを実行して、完了後にページを開き直すこと）。" : bd.error ? "今回の集計に失敗した（" + bd.error + "）。次回の更新で再試行される。" : "データの形式が古い。Actionsを手動で実行して作り直すこと。";
-      [tt, ind].forEach(function (box) { box.textContent = ""; box.appendChild(h("p", { class: "empty", text: "全米国株の集計：" + why })); });
+      [nh, ind].forEach(function (box) { box.textContent = ""; box.appendChild(h("p", { class: "empty", text: "全米国株の集計：" + why })); });
       return;
     }
-    ctx.builders.tt = buildTTView(tt, bd, market);
+    ctx.builders.nh = buildNHView(nh, bd, market);
     buildIndustryView(ind, bd);
     renderBreadthMeta(bd);
   }
@@ -793,6 +846,7 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
   function main() {
     var app = document.getElementById("app");
     var hash = (location.hash || "").replace("#", "");
+    hash = ALIAS[hash] || hash;
     ctx.view = VIEWS.indexOf(hash) >= 0 ? hash : "index";
     VIEWS.forEach(function (v, i) {
       var tab = document.getElementById("tab-" + v);
@@ -808,6 +862,7 @@ tr.detail td { text-align: left; white-space: normal; background: var(--panel-2)
     show(ctx.view);
     window.addEventListener("hashchange", function () {
       var v = (location.hash || "").replace("#", "");
+      v = ALIAS[v] || v;
       show(VIEWS.indexOf(v) >= 0 ? v : "index");
     });
 

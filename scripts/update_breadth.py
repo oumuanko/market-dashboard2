@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""全米国株の日足を取得し、トレンドテンプレート該当数・乖離・業種別RSを site/data/breadth.json に書く。
+"""全米国株の日足を取得し、新高値・新安値（NH-NL）・乖離・業種別RSを site/data/breadth.json に書く。
 
 実行: python scripts/update_breadth.py
 何が起きても終了コード0で終わる（指数ページの更新を止めないため）。失敗したときは
@@ -124,8 +124,10 @@ def run(
 
     directory = universe.load_directory(get)
     screener = universe.load_screener(get)
+    n_all = len(directory)
+    directory = universe.drop_spacs(directory, screener)
     info_all = universe.build_info(directory, screener)
-    log(f"[breadth] 銘柄一覧 {len(directory)}件・業種付き一覧 {len(screener)}件")
+    log(f"[breadth] 銘柄一覧 {n_all}件（SPAC除外後 {len(directory)}件）・業種付き一覧 {len(screener)}件")
 
     prices, stats = fetch_prices(list(directory), int(bcfg["history_years"]), int(bcfg["chunk_size"]), deadline, downloader, sleep, log)
     coverage = len(prices) / max(1, len(directory))
@@ -141,6 +143,7 @@ def run(
         "coverage_pct": round(coverage * 100.0, 1),
         "screener_rows": len(screener),
         "industry_known": int((info["industry"] != "").sum()),
+        "untranslated": universe.untranslated(info)[:40],
         "timed_out": stats["timed_out"],
         "failed_chunks": stats["failed_chunks"],
         "seconds": round(time.time() - t0, 1),
@@ -164,11 +167,13 @@ def main() -> int:
         payload = run(cfg, now_utc)
         out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
         s, m = payload["summary"], payload["meta"]
-        print(f"[breadth] {payload['asof']} TT該当 {s['count']}/{s['eligible']}（{s['pct']}%）・乖離 {'警戒' if s['divergence']['on'] else 'なし'}・取得 {m['fetched']}/{m['universe']}銘柄・{m['seconds']}秒")
+        print(f"[breadth] {payload['asof']} 新高値 {s['nh']}・新安値 {s['nl']}・差 {s['net']:+d}（母集団{s['eligible']}）・乖離 {'警戒' if s['divergence']['on'] else 'なし'}・取得 {m['fetched']}/{m['universe']}銘柄・{m['seconds']}秒")
+        if m["untranslated"]:
+            print(f"[breadth] 日本語にできなかった業種名 {len(m['untranslated'])}件: " + " / ".join(m["untranslated"]))
     except Exception as e:  # noqa: BLE001
         print(f"[breadth] 失敗: {type(e).__name__}: {e}", file=sys.stderr)
         out.write_text(
-            json.dumps({"schema": 1, "generated_at": now_utc.isoformat(timespec="seconds"), "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False),
+            json.dumps({"schema": 2, "generated_at": now_utc.isoformat(timespec="seconds"), "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False),
             encoding="utf-8",
         )
     return 0

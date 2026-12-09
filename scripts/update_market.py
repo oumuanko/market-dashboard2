@@ -97,7 +97,7 @@ def build_payload(frames: dict[str, pd.DataFrame], cfg: dict, now_utc: datetime)
 
 
 def run_breadth(timeout: int = 660) -> None:
-    """全米国株のトレンドテンプレート集計・業種RS。失敗・遅延しても指数ページは止めない。"""
+    """全米国株の新高値・新安値（NH-NL）集計・業種RS。失敗・遅延しても指数ページは止めない。"""
     script = Path(__file__).resolve().parent / "update_breadth.py"
     try:
         subprocess.run([sys.executable, str(script)], timeout=timeout, check=False)
