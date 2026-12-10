@@ -109,8 +109,20 @@ footer p { margin: 0 0 6px; }
 .band[data-c="gray"] { --c: var(--sub); }
 .stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 600px) { .stats.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.chart.tall { height: 500px; }
-@media (max-width: 600px) { .chart.tall { height: 440px; } }
+.chart.tall { height: 660px; }
+@media (max-width: 600px) { .chart.tall { height: 580px; } }
+.qwrap { width: 100%; }
+.qmap { display: block; width: 100%; }
+.qmap circle { cursor: pointer; }
+.qmap circle:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.qdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; flex: 0 0 auto; align-self: center; }
+.qinfo { margin: 6px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--panel-2); font-size: 13px; color: var(--sub); }
+.qinfo b { color: var(--text); }
+.qinfo .chips { margin-top: 6px; }
+.heatlegend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--sub); margin: 8px 0 2px; }
+.heatlegend .bar { display: inline-block; width: 96px; height: 10px; border-radius: 2px; background: linear-gradient(90deg, #4f9cff, #2b3441 50%, #b04a49); }
+.chips.q a { border-width: 1px; }
+.ranges.q { display: flex; flex-wrap: wrap; gap: 6px; }
 .note { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--yellow); background: color-mix(in srgb, var(--yellow) 12%, var(--bg)); font-size: 13px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 4px 0 8px; }
 .toolbar input[type="search"] { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
@@ -168,6 +180,7 @@ table.recent td, table.recent th { padding: 4px 8px; }
     <p class="sub" id="asof">読み込み中…</p>
   </header>
   <div id="stale" class="stale" hidden></div>
+  <div id="pending" class="note" style="margin:0 0 16px" hidden></div>
   <nav class="tabs" role="tablist" aria-label="表示の切り替え">
     <button type="button" role="tab" id="tab-index" aria-controls="view-index" aria-selected="true">指数（DD・FTD）</button>
     <button type="button" role="tab" id="tab-nh" aria-controls="view-nh" aria-selected="false" tabindex="-1">新高値・新安値</button>
@@ -476,7 +489,7 @@ table.recent td, table.recent th { padding: 4px 8px; }
     };
   }
 
-  // 上段＝指数、中段＝新高値−新安値（棒）と10日平均（線）、下段＝乖離（警戒）の帯。3段とも同じ時間軸。
+  // 上段＝指数、2段目＝新高値−新安値（日次の細線と10日平均）、3段目＝累積NH-NL、最下段＝乖離（警戒）の帯。すべて同じ時間軸。
   function buildBreadthChart(host, hoverBox, bd) {
     var ser = bd.series, n = ser.dates.length, name = INDEX_NAMES[bd.params.index_symbol] || bd.params.index_symbol;
     var byDate = {};
@@ -485,28 +498,30 @@ table.recent td, table.recent th { padding: 4px 8px; }
     var idx = chart.addSeries(LW.LineSeries, { color: "#e6ebf1", lineWidth: 2, priceLineVisible: false }, 0);
     idx.setData(pts(ser.dates, ser.index));
     var signed = { type: "custom", formatter: function (v) { return (v > 0 ? "+" : "") + Math.round(v); }, minMove: 1 };
-    var net = chart.addSeries(LW.HistogramSeries, { priceFormat: signed, priceLineVisible: false, lastValueVisible: false }, 1);
-    net.setData(ser.dates.map(function (d, i) { return ser.net[i] == null ? null : { time: d, value: ser.net[i], color: ser.net[i] >= 0 ? "#3f78bf" : "#b04a49" }; }).filter(Boolean));
+    var net = chart.addSeries(LW.LineSeries, { color: "#6f8fb8", lineWidth: 1, priceFormat: signed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, 1);
+    net.setData(pts(ser.dates, ser.net));
     net.createPriceLine({ price: 0, color: "#68737f", lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
-    var ma = chart.addSeries(LW.LineSeries, { color: COLORS.yellow, lineWidth: 2, priceFormat: signed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, 1);
+    var ma = chart.addSeries(LW.LineSeries, { color: COLORS.yellow, lineWidth: 2, priceFormat: signed, priceLineVisible: false, lastValueVisible: true }, 1);
     ma.setData(pts(ser.dates, ser.net10));
+    var cum = chart.addSeries(LW.LineSeries, { color: "#6bd3c6", lineWidth: 2, priceFormat: signed, priceLineVisible: false }, 2);
+    cum.setData(pts(ser.dates, ser.cum));
     var band = chart.addSeries(LW.HistogramSeries, {
       priceScaleId: "",
       priceFormat: { type: "custom", formatter: function () { return ""; }, minMove: 1 },
       priceLineVisible: false, lastValueVisible: false,
       autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 1 } }; }
-    }, 2);
+    }, 3);
     band.setData(ser.dates.map(function (d, i) { return { time: d, value: 1, color: ser.div[i] ? COLORS.red : "#2b3441" }; }));
     band.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 } });
     var panes = chart.panes();
-    if (panes.length > 2) { panes[0].setStretchFactor(1); panes[1].setStretchFactor(0.85); panes[2].setStretchFactor(0.07); }
+    if (panes.length > 3) { panes[0].setStretchFactor(1); panes[1].setStretchFactor(0.75); panes[2].setStretchFactor(0.75); panes[3].setStretchFactor(0.06); }
 
     function readout(i) {
       hoverBox.textContent = "";
       hoverBox.appendChild(h("span", null, h("b", { text: md(ser.dates[i]) }), "　" + name + " " + fmt(ser.index[i])));
       hoverBox.appendChild(h("span", { text: "新高値 " + num(ser.nh[i]) + "　新安値 " + num(ser.nl[i]) }));
       hoverBox.appendChild(h("span", null, "差 ", h("b", { text: sint(ser.net[i]) }), "　10日平均 " + (ser.net10[i] == null ? "–" : sint(Math.round(ser.net10[i])))));
-      hoverBox.appendChild(h("span", { text: "母集団 " + num(ser.eligible[i]) + "銘柄" }));
+      hoverBox.appendChild(h("span", { text: "累積 " + sint(ser.cum[i]) }));
       hoverBox.appendChild(h("span", null, h("i", { class: "dot", style: "background:" + (ser.div[i] ? COLORS.red : "#4a5564") }), ser.div[i] ? "乖離：警戒" : "乖離：なし"));
     }
     readout(n - 1);
@@ -622,7 +637,7 @@ table.recent td, table.recent th { padding: 4px 8px; }
     var label = dv.on ? "乖離：警戒（指数は高値圏・新高値−新安値は低下）" : dv.near ? "乖離なし（指数と新高値−新安値の歩調は揃っている）" : "判定対象外（指数が高値圏にない）";
     var dnet = s.net10 == null || s.net10_20d_ago == null ? null : Math.round(s.net10 - s.net10_20d_ago);
 
-    var chartHost = h("div", { class: "chart tall", role: "img", "aria-label": "指数・新高値マイナス新安値・乖離の3段チャート" });
+    var chartHost = h("div", { class: "chart tall", role: "img", "aria-label": "指数・新高値マイナス新安値・累積・乖離の4段チャート" });
     var hoverBox = h("div", { class: "hover" });
     var btns = [[63, "3か月"], [126, "6か月"], [252, "1年"]].map(function (p) {
       var b = h("button", { type: "button", "aria-pressed": p[0] === 126 ? "true" : "false", text: p[1] });
@@ -640,14 +655,17 @@ table.recent td, table.recent th { padding: 4px 8px; }
       stat("母集団", num(s.eligible), "銘柄（新高値は " + (s.eligible ? (s.nh / s.eligible * 100).toFixed(1) : "–") + "%）", true),
       stat(name + "の高値から", s.index_off_high_pct == null ? "–" : sgn(s.index_off_high_pct, 1), "直近" + bd.fixed.DIV_LOOKBACK + "営業日の高値比", true)
     ));
+    var fn = m.funnel;
+    if (fn) panel.appendChild(h("p", { class: "sub-note", text: "母集団の内訳：取得できた " + num(fn.all) + "銘柄 → 上場から252営業日未満など履歴が足りない " + num(fn.short_history) + " → 株価" + pr.min_price + "ドル未満 " + num(fn.low_price) + " → 売買代金" + (pr.min_dollar_volume / 1e6) + "百万ドル未満 " + num(fn.low_dollar_volume) + " を除いて " + num(fn.eligible) + "銘柄（順に除外した数）。" }));
     panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "指数と新高値−新安値" }), h("span", { class: "ranges" }, btns[0], btns[1], btns[2])));
     panel.appendChild(hoverBox);
     panel.appendChild(chartHost);
     panel.appendChild(h("div", { class: "chart-legend" },
       h("span", null, h("i", { style: "background:#e6ebf1;height:3px" }), "上段：" + name),
-      h("span", null, h("i", { class: "sq", style: "background:#3f78bf" }), h("i", { class: "sq", style: "background:#b04a49" }), "中段の棒：その日の新高値−新安値（青＝プラス、赤＝マイナス）"),
-      h("span", null, h("i", { style: "background:" + COLORS.yellow + ";height:3px" }), "黄線：10日平均"),
-      h("span", null, h("i", { class: "sq", style: "background:" + COLORS.red }), "下段の帯：赤＝乖離（警戒）の日")
+      h("span", null, h("i", { style: "background:#6f8fb8" }), "2段目の細線：その日の新高値−新安値"),
+      h("span", null, h("i", { style: "background:" + COLORS.yellow + ";height:3px" }), "2段目の黄線：10日平均"),
+      h("span", null, h("i", { style: "background:#6bd3c6;height:3px" }), "3段目：累積NH-NL（毎日の差を足し合わせた線。表示の先頭を0にそろえている）"),
+      h("span", null, h("i", { class: "sq", style: "background:" + COLORS.red }), "最下段の帯：赤＝乖離（警戒）の日")
     ));
     panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "直近10営業日" })));
     panel.appendChild(buildRecentTable(ser));
@@ -681,6 +699,7 @@ table.recent td, table.recent th { padding: 4px 8px; }
       "NH-NL（新高値−新安値）：新高値の数から新安値の数を引いた値。10日平均＝直近" + fx.NHNL_MA + "営業日の単純平均で、日々のぶれをならしたもの。プラスが大きいほど上昇が広い銘柄に及んでいる。",
       "母集団：株価" + pr.min_price + "ドル以上、" + fx.DV_N + "日平均売買代金" + (pr.min_dollar_volume / 1e6) + "百万ドル以上で、" + fx.YEAR_N + "営業日ぶんの値動きがある米国上場銘柄（ETF・ワラント・優先株・ファンド・SPACは除く。ADRは含む）。この母集団の中だけで数える。",
       "乖離（警戒）：" + name + "が直近" + fx.DIV_LOOKBACK + "営業日高値の" + pc(pr.div_index_near) + "%以内にあり、かつNH-NLの10日平均が直近" + fx.DIV_LOOKBACK + "営業日のピークの" + Math.round((1 - pr.div_breadth_drop) * 100) + "%以下まで低下した日（ピークが0以下のときは、10日平均が0以下の日）。指数が高値を更新しているのに、新高値の広がりがついてきていない状態を拾う。",
+      "累積NH-NL：毎日の新高値−新安値を足し合わせた線（ハイロー・ライン）。指数が上がっているのに累積NH-NLが横ばい・右肩下がりなら、上昇が一部の銘柄に偏っている。毎日の差を足すので、表示の先頭を0にそろえてあり、水準そのものに意味はなく、傾きと指数との向きの違いを見る。",
       "RSレーティング（一覧と業種の順位に使う）：過去63・126・189・252営業日の騰落率を40%・20%・20%・20%で加重し、母集団の中で順位づけして1〜99にしたもの。IBDの公式値ではなく近似。",
       "取引のなかった日（前日の値で埋めた日）は、新高値・新安値に数えない。"
     ].forEach(function (x) { ul.appendChild(h("li", { text: x })); });
@@ -699,10 +718,35 @@ table.recent td, table.recent th { padding: 4px 8px; }
     };
   }
 
+  // ---- 業種：4象限マップ（横＝RS、縦＝資金の向き）と一覧 ----
+  var QUAD = {
+    lead: { name: "主導", desc: "RS強・資金流入", color: "#4f9cff" },
+    fade: { name: "失速注意", desc: "RS強・資金流出", color: "#f4c247" },
+    turn: { name: "改善", desc: "RS弱・資金流入", color: "#6bd3c6" },
+    lag: { name: "劣後", desc: "RS弱・資金流出", color: "#f0605d" }
+  };
+  var QUAD_ORDER = ["lead", "fade", "turn", "lag"];
+  var PERIODS = [["5", "1週"], ["20", "1か月"], ["60", "3か月"]];
+  var SVGNS = "http://www.w3.org/2000/svg";
+
+  function sv(tag, attrs, text) {
+    var n = document.createElementNS(SVGNS, tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function quadOf(rs, flow, center) {
+    if (rs == null || flow == null) return null;
+    return rs >= center ? (flow >= 0 ? "lead" : "fade") : (flow >= 0 ? "turn" : "lag");
+  }
+  function pctSigned(x, d) { return x == null ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x * 100).toFixed(d == null ? 0 : d) + "%"; }
+  function periodLabel(p) { return PERIODS.filter(function (x) { return x[0] === p; })[0][1]; }
+
   var IND_SORTS = [
-    { key: "rank", label: "順位順", cmp: function (a, b) { return a.rank - b.rank; } },
-    { key: "d20", label: "20日で上昇", cmp: function (a, b) { return numOrLow(b.d20) - numOrLow(a.d20) || a.rank - b.rank; } },
-    { key: "d5", label: "5日で上昇", cmp: function (a, b) { return numOrLow(b.d5) - numOrLow(a.d5) || a.rank - b.rank; } },
+    { key: "rank", label: "RS順位", cmp: function (a, b) { return a.rank - b.rank; } },
+    { key: "flow", label: "資金流入が強い順", cmp: function (a, b, p) { return numOrLow(b.flow[p]) - numOrLow(a.flow[p]) || a.rank - b.rank; } },
+    { key: "d20", label: "20日で順位上昇", cmp: function (a, b) { return numOrLow(b.d20) - numOrLow(a.d20) || a.rank - b.rank; } },
+    { key: "d5", label: "5日で順位上昇", cmp: function (a, b) { return numOrLow(b.d5) - numOrLow(a.d5) || a.rank - b.rank; } },
     { key: "net", label: "新高値−新安値", cmp: function (a, b) { return (b.nh - b.nl) - (a.nh - a.nl) || a.rank - b.rank; } },
     { key: "near", label: "高値圏の割合", cmp: function (a, b) { return b.near_rate - a.near_rate || a.rank - b.rank; } }
   ];
@@ -714,56 +758,241 @@ table.recent td, table.recent th { padding: 4px 8px; }
   function buildIndustryView(root, bd) {
     root.textContent = "";
     var ind = bd.industries || {}, rows = ind.rows || [], pr = bd.params, dates = ind.dates || [];
+    var center = bd.fixed.RS_CENTER == null ? 50 : bd.fixed.RS_CENTER;
     var panel = h("section", { class: "panel", "aria-label": "業種ごとの相対的強さ" },
-      h("div", { class: "head" }, h("h2", { text: "業種ごとの相対的強さ" }), h("div", { class: "px sub", text: "データ " + md(bd.asof) + " 引け" })));
+      h("div", { class: "head" }, h("h2", { text: "業種ごとの相対的強さと資金の向き" }), h("div", { class: "px sub", text: "データ " + md(bd.asof) + " 引け" })));
     root.appendChild(panel);
     if (!rows.length) {
       panel.appendChild(h("p", { class: "empty", text: "業種の情報を取得できなかったため、業種別の集計はない。（業種付きの銘柄一覧が取れなかった可能性がある）" }));
-      return;
+      return null;
     }
     var miss = bd.meta.untranslated || [];
     if (miss.length) panel.appendChild(noteBox("日本語の対応表にない業種名が" + miss.length + "件ある（英語のまま表示している）：" + miss.join(" ／ ") + "。この名前を知らせてもらえれば、日本語に直す。"));
     if (bd.meta.industry_known < bd.meta.fetched * 0.7) panel.appendChild(noteBox("業種が分かる銘柄は " + num(bd.meta.industry_known) + "/" + num(bd.meta.fetched) + " 銘柄だけ。業種の順位は目安として見ること。"));
-    panel.appendChild(h("p", { class: "sub-note", text: "業種（Nasdaq分類を日本語にしたもの）ごとに、母集団の銘柄のRSレーティング平均で順位づけ。所属銘柄が" + pr.min_industry_members + "銘柄未満の業種は除く。順位の変化は ▲が上昇、▼が下降。行を押すと、その業種のRS上位銘柄が開く。" }));
+    panel.appendChild(h("p", { class: "sub-note", text: "横軸＝業種のRSレーティング平均（過去1年の値上がりの強さ。50が市場平均）、縦軸＝資金の向き（選んだ期間の売買代金のうち、日中の値幅の上寄りで引けた分から下寄りで引けた分を引いた、純流入の割合）。単なる値上がり率ではなく、値上がりに資金が伴っているかを4象限で見る。所属銘柄が" + pr.min_industry_members + "銘柄未満の業種は除く。" }));
 
-    var st = { sort: "rank", open: {} };
-    var chips = IND_SORTS.map(function (s) {
-      var b = h("button", { type: "button", class: "chip", "aria-pressed": s.key === "rank" ? "true" : "false", text: s.label });
-      b.addEventListener("click", function () { st.sort = s.key; chips.forEach(function (c) { c.setAttribute("aria-pressed", c === b ? "true" : "false"); }); draw(); });
+    var st = { sort: "rank", open: {}, period: "20", quad: "all", sel: null };
+    var drawn = false;
+
+    // 期間の切り替え
+    var periodBtns = PERIODS.map(function (x) {
+      var b = h("button", { type: "button", "aria-pressed": x[0] === st.period ? "true" : "false", text: x[1] });
+      b.addEventListener("click", function () { st.period = x[0]; refresh(); });
       return b;
     });
-    var count = h("span", { class: "sub", text: num(rows.length) + "業種" });
-    panel.appendChild(h("div", { class: "toolbar" }, h("span", { class: "sub", text: "並べ替え：" }), chips[0], chips[1], chips[2], chips[3], chips[4], count));
+    panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "資金の向きを見る期間" }), h("span", { class: "ranges" }, periodBtns[0], periodBtns[1], periodBtns[2])));
+
+    // 象限の絞り込み（件数つき）
+    var quadChips = {};
+    var quadBar = h("div", { class: "toolbar" });
+    ["all"].concat(QUAD_ORDER).forEach(function (k) {
+      var b = h("button", { type: "button", class: "chip", "aria-pressed": k === "all" ? "true" : "false" });
+      b.addEventListener("click", function () { st.quad = st.quad === k ? "all" : k; refresh(); });
+      quadChips[k] = b;
+      quadBar.appendChild(b);
+    });
+    panel.appendChild(quadBar);
+
+    var mapHost = h("div", { class: "qwrap" });
+    var info = h("div", { class: "qinfo" });
+    panel.appendChild(mapHost);
+    panel.appendChild(info);
+    var mflow = ind.market_flow || {};
+    panel.appendChild(h("p", { class: "sub-note", id: "mflow" }));
+
+    // 並べ替え
+    var chips = IND_SORTS.map(function (x) {
+      var b = h("button", { type: "button", class: "chip", "aria-pressed": x.key === "rank" ? "true" : "false", text: x.label });
+      b.addEventListener("click", function () { st.sort = x.key; chips.forEach(function (c) { c.setAttribute("aria-pressed", c === b ? "true" : "false"); }); drawTable(); });
+      return b;
+    });
+    var count = h("span", { class: "sub" });
+    var sortBar = h("div", { class: "toolbar" }, h("span", { class: "sub", text: "一覧の並べ替え：" }));
+    chips.forEach(function (c) { sortBar.appendChild(c); });
+    sortBar.appendChild(count);
+    panel.appendChild(h("div", { class: "block-title" }, h("span", { text: "業種の一覧" })));
+    panel.appendChild(sortBar);
+    panel.appendChild(h("div", { class: "heatlegend" },
+      h("span", { text: "右端の帯の見方：1本＝1週間（左が26週前、右が最新）。色は、その週の順位が" }),
+      h("span", { text: "上位" }), h("i", { class: "bar" }), h("span", { text: "下位" }),
+      h("span", { text: "（青＝上位、灰色＝中位、赤＝下位）" })));
 
     var tbody = h("tbody");
-    var heads = [["順位", "l"], ["業種", "l"], ["銘柄数", "hide-sm"], ["RS平均", ""], ["5日", "hide-sm"], ["20日", ""], ["新高値", "hide-sm"], ["新安値", "hide-sm"], ["高値圏", "hide-sm"], ["20日騰落", "hide-sm"], ["順位の推移（26週・右が最新）", "", "26週"]];
+    var flowTh = h("th", { class: "hide-sm" });
+    var heads = [["順位", "l"], ["業種", "l"], ["銘柄数", "hide-sm"], ["RS平均", ""], null, ["5日", "hide-sm"], ["20日", ""], ["新高値", "hide-sm"], ["新安値", "hide-sm"], ["高値圏", "hide-sm"], ["20日騰落", "hide-sm"], ["順位の推移（26週）", "", "26週"]];
     var headRow = h("tr");
     heads.forEach(function (x) {
+      if (x === null) { headRow.appendChild(flowTh); return; }
       var th = h("th", { class: x[1] });
       if (x[2]) { th.appendChild(h("span", { class: "hide-sm", text: x[0] })); th.appendChild(h("span", { class: "show-sm", text: x[2] })); }
       else th.textContent = x[0];
       headRow.appendChild(th);
     });
-    var thead = h("thead", null, headRow);
-    panel.appendChild(h("div", { class: "tablewrap" }, h("table", { class: "data ind" }, thead, tbody)));
+    panel.appendChild(h("div", { class: "tablewrap" }, h("table", { class: "data ind" }, h("thead", null, headRow), tbody)));
+    panel.appendChild(h("p", { class: "sub-note", text: "順位の変化は ▲が上昇、▼が下降。行を押すと、その業種のRS上位銘柄が開く。" }));
 
-    function draw() {
-      var cmp = IND_SORTS.filter(function (s) { return s.key === st.sort; })[0].cmp;
-      var list = rows.slice().sort(cmp);
+    function qOf(r) { return quadOf(r.rs, r.flow[st.period], center); }
+
+    function drawChips() {
+      var cnt = { all: rows.length, lead: 0, fade: 0, turn: 0, lag: 0 };
+      rows.forEach(function (r) { var q = qOf(r); if (q) cnt[q]++; });
+      quadChips.all.textContent = "すべて " + cnt.all;
+      QUAD_ORDER.forEach(function (k) {
+        var c = quadChips[k];
+        c.textContent = "";
+        c.appendChild(h("i", { class: "qdot", style: "background:" + QUAD[k].color }));
+        c.appendChild(document.createTextNode(QUAD[k].name + " " + cnt[k] + "（" + QUAD[k].desc + "）"));
+      });
+      Object.keys(quadChips).forEach(function (k) { quadChips[k].setAttribute("aria-pressed", st.quad === k ? "true" : "false"); });
+      periodBtns.forEach(function (b, i) { b.setAttribute("aria-pressed", PERIODS[i][0] === st.period ? "true" : "false"); });
+      flowTh.textContent = "資金（" + periodLabel(st.period) + "）";
+      var mf = mflow[st.period];
+      document.getElementById("mflow").textContent = mf == null ? "" : "市場全体の資金の向き（母集団の全銘柄、" + periodLabel(st.period) + "）：" + pctSigned(mf, 1) + "。この値より上にある業種は、市場平均より資金が入っている。";
+    }
+
+    function drawInfo() {
+      info.textContent = "";
+      var r = rows.filter(function (x) { return x.name === st.sel; })[0];
+      if (!r) { info.appendChild(document.createTextNode("点（業種）を押すと、その業種の内訳と、4週間の動き（軌跡）が出る。")); return; }
+      var p = st.period, q = qOf(r);
+      info.appendChild(h("div", null,
+        h("b", { text: r.name }), r.name_en && r.name_en !== r.name ? " （" + r.name_en + "）" : "",
+        "　RS順位 " + r.rank + "位（平均 " + r.rs.toFixed(1) + "）　資金の向き（" + periodLabel(p) + "） " + pctSigned(r.flow[p], 1),
+        "　資金が入っている銘柄 " + (r.flow_pos[p] == null ? "–" : r.flow_pos[p].toFixed(0) + "%") + "（" + r.members + "銘柄中）",
+        q ? "　象限：" : "", q ? h("b", { text: QUAD[q].name, style: "color:" + QUAD[q].color }) : null));
+      var tr = r.rs_trail || [], fl = (r.flow_trail || {})[p] || [];
+      var first = null, i;
+      for (i = 0; i < tr.length; i++) if (tr[i] != null && fl[i] != null) { first = i; break; }
+      if (first != null && first < tr.length - 1) {
+        var q0 = quadOf(tr[first], fl[first], center), q1 = q;
+        info.appendChild(h("div", { text: "4週前→いま：RS " + tr[first].toFixed(1) + " → " + r.rs.toFixed(1) + "、資金の向き " + pctSigned(fl[first], 1) + " → " + pctSigned(r.flow[p], 1) + (q0 && q1 && q0 !== q1 ? "（" + QUAD[q0].name + "から" + QUAD[q1].name + "へ移った）" : "") }));
+      }
+      var chipsBox = h("div", { class: "chips" });
+      r.top.forEach(function (t) { chipsBox.appendChild(h("a", { class: t[2] ? "nh" : "", href: finviz(t[0]), target: "_blank", rel: "noopener", text: t[0] + " " + t[1] })); });
+      info.appendChild(h("div", { class: "sub", style: "margin-top:6px", text: "RS上位の銘柄（枠つき＝今日の新高値）" }));
+      info.appendChild(chipsBox);
+    }
+
+    function drawMap() {
+      var W = Math.round(mapHost.clientWidth || 0);
+      if (W < 200) return;
+      drawn = true;
+      var narrow = W < 520, p = st.period;
+      var H = narrow ? Math.round(W * 1.12) : Math.round(Math.min(500, W * 0.56));
+      var m = { l: narrow ? 40 : 54, r: 10, t: 12, b: narrow ? 58 : 40 };
+      var iw = W - m.l - m.r, ih = H - m.t - m.b;
+      var sel = rows.filter(function (x) { return x.name === st.sel; })[0];
+      var pts2 = rows.map(function (r) { return { r: r, q: qOf(r) }; }).filter(function (d) { return d.q; });
+      var hx = 8, hy = 0.08;
+      pts2.forEach(function (d) { hx = Math.max(hx, Math.abs(d.r.rs - center)); hy = Math.max(hy, Math.abs(d.r.flow[p])); });
+      if (sel) {
+        (sel.rs_trail || []).forEach(function (v) { if (v != null) hx = Math.max(hx, Math.abs(v - center)); });
+        ((sel.flow_trail || {})[p] || []).forEach(function (v) { if (v != null) hy = Math.max(hy, Math.abs(v)); });
+      }
+      hx = Math.ceil(hx * 1.1); hy = Math.ceil(hy * 1.12 * 100) / 100;
+      function X(v) { return m.l + (v - (center - hx)) / (2 * hx) * iw; }
+      function Y(v) { return m.t + (hy - v) / (2 * hy) * ih; }
+
+      var svg = sv("svg", { class: "qmap", viewBox: "0 0 " + W + " " + H, width: W, height: H, role: "img", "aria-label": "業種の4象限マップ。横軸はRS、縦軸は資金の向き" });
+      var cx = X(center), cy = Y(0), left = m.l, right = m.l + iw, top = m.t, bottom = m.t + ih;
+      function rect(x1, y1, x2, y2, color) { svg.appendChild(sv("rect", { x: x1, y: y1, width: x2 - x1, height: y2 - y1, fill: color, "fill-opacity": 0.09 })); }
+      rect(cx, top, right, cy, QUAD.lead.color);
+      rect(cx, cy, right, bottom, QUAD.fade.color);
+      rect(left, top, cx, cy, QUAD.turn.color);
+      rect(left, cy, cx, bottom, QUAD.lag.color);
+      function niceStep(span, maxTicks, steps) { for (var i2 = 0; i2 < steps.length; i2++) if (span / steps[i2] <= maxTicks) return steps[i2]; return steps[steps.length - 1]; }
+      var xs = niceStep(hx, narrow ? 3 : 5, [2, 5, 10, 20]), k;
+      for (k = xs; k <= hx; k += xs) {
+        [center - k, center + k].forEach(function (v) {
+          svg.appendChild(sv("line", { x1: X(v), x2: X(v), y1: top, y2: bottom, stroke: "#222a35" }));
+          svg.appendChild(sv("text", { x: X(v), y: bottom + 14, "text-anchor": "middle", fill: "#7d8896", "font-size": 11 }, String(v)));
+        });
+      }
+      var ys = niceStep(hy, narrow ? 4 : 6, [0.02, 0.05, 0.1, 0.2, 0.25, 0.5]);
+      for (k = ys; k <= hy + 1e-9; k += ys) {
+        [k, -k].forEach(function (v) {
+          svg.appendChild(sv("line", { x1: left, x2: right, y1: Y(v), y2: Y(v), stroke: "#222a35" }));
+          svg.appendChild(sv("text", { x: left - 5, y: Y(v) + 4, "text-anchor": "end", fill: "#7d8896", "font-size": 11 }, pctSigned(v, 0)));
+        });
+      }
+      svg.appendChild(sv("line", { x1: cx, x2: cx, y1: top, y2: bottom, stroke: "#4a5564", "stroke-width": 1.2 }));
+      svg.appendChild(sv("line", { x1: left, x2: right, y1: cy, y2: cy, stroke: "#4a5564", "stroke-width": 1.2 }));
+      svg.appendChild(sv("text", { x: cx, y: bottom + 14, "text-anchor": "middle", fill: "#9aa6b5", "font-size": 11, "font-weight": 700 }, String(center)));
+      svg.appendChild(sv("text", { x: left + iw / 2, y: narrow ? bottom + 33 : H - 6, "text-anchor": "middle", fill: "#9aa6b5", "font-size": 12 }, narrow ? "← 弱い　　RS平均　　強い →" : "← RSが弱い　　相対的な強さ（RS平均）　　RSが強い →"));
+      if (!narrow) svg.appendChild(sv("text", { x: 12, y: top + ih / 2, "text-anchor": "middle", fill: "#9aa6b5", "font-size": 12, transform: "rotate(-90 12 " + (top + ih / 2) + ")" }, "← 流出　　資金の向き（" + periodLabel(p) + "）　　流入 →"));
+      else svg.appendChild(sv("text", { x: left + iw / 2, y: H - 6, "text-anchor": "middle", fill: "#9aa6b5", "font-size": 11 }, "縦：上ほど資金流入、下ほど流出（" + periodLabel(p) + "）"));
+      function corner(k2, x, y, anchor) { svg.appendChild(sv("text", { x: x, y: y, "text-anchor": anchor, fill: QUAD[k2].color, "font-size": 12, "font-weight": 700, "fill-opacity": 0.95 }, QUAD[k2].name + (narrow ? "" : "（" + QUAD[k2].desc + "）"))); }
+      corner("lead", right - 6, top + 15, "end");
+      corner("fade", right - 6, bottom - 7, "end");
+      corner("turn", left + 6, top + 15, "start");
+      corner("lag", left + 6, bottom - 7, "start");
+
+      // 軌跡（選んだ業種の4週間）
+      if (sel) {
+        var tr = sel.rs_trail || [], fl = (sel.flow_trail || {})[p] || [], path = [];
+        for (var i = 0; i < tr.length; i++) if (tr[i] != null && fl[i] != null) path.push([X(tr[i]), Y(fl[i])]);
+        if (path.length > 1) {
+          svg.appendChild(sv("polyline", { points: path.map(function (a) { return a[0].toFixed(1) + "," + a[1].toFixed(1); }).join(" "), fill: "none", stroke: "#e8ecf1", "stroke-width": 1.5, "stroke-dasharray": "4 3", "stroke-opacity": 0.8 }));
+          path.slice(0, -1).forEach(function (a, i2) { svg.appendChild(sv("circle", { cx: a[0], cy: a[1], r: 3, fill: "#e8ecf1", "fill-opacity": 0.35 + 0.15 * i2, "pointer-events": "none" })); });
+        }
+      }
+
+      // 点
+      var placed = [];
+      var order = pts2.slice().sort(function (a, b) { return (a.r.name === st.sel) - (b.r.name === st.sel); });
+      order.forEach(function (d) {
+        var dim = st.quad !== "all" && d.q !== st.quad;
+        var isSel = d.r.name === st.sel;
+        var c = sv("circle", { cx: X(d.r.rs), cy: Y(d.r.flow[p]), r: isSel ? 8 : narrow ? 5 : 6, fill: QUAD[d.q].color, "fill-opacity": dim ? 0.15 : 0.85, stroke: isSel ? "#fff" : "#11151b", "stroke-width": isSel ? 2 : 1, tabindex: 0, role: "button", "aria-label": d.r.name + " " + QUAD[d.q].name });
+        c.appendChild(sv("title", null, d.r.name + "　RS " + d.r.rs.toFixed(1) + "（" + d.r.rank + "位）　資金 " + pctSigned(d.r.flow[p], 1) + "　" + QUAD[d.q].name));
+        function pick() { st.sel = st.sel === d.r.name ? null : d.r.name; drawMap(); drawInfo(); drawTable(); }
+        c.addEventListener("click", pick);
+        c.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+        svg.appendChild(c);
+      });
+
+      // ラベル：選んだ業種と、主導（右上）のRS上位。重ならないものだけ
+      var cand = [];
+      if (sel && qOf(sel)) cand.push({ r: sel, force: true });
+      pts2.filter(function (d) { return d.q === "lead" && (st.quad === "all" || st.quad === "lead") && d.r.name !== st.sel; })
+        .sort(function (a, b) { return b.r.rs - a.r.rs; }).slice(0, narrow ? 4 : 12).forEach(function (d) { cand.push({ r: d.r, force: false }); });
+      cand.forEach(function (c2) {
+        var label = c2.r.name.length > (narrow ? 9 : 16) ? c2.r.name.slice(0, narrow ? 8 : 15) + "…" : c2.r.name;
+        var tw = label.length * 11 + 4, x0 = X(c2.r.rs) + 9, y0 = Y(c2.r.flow[p]) + 4;
+        if (x0 + tw > right) x0 = X(c2.r.rs) - 9 - tw;
+        var box = { x1: x0, x2: x0 + tw, y1: y0 - 11, y2: y0 + 3 };
+        var hit = placed.some(function (b) { return box.x1 < b.x2 && box.x2 > b.x1 && box.y1 < b.y2 && box.y2 > b.y1; });
+        if (hit && !c2.force) return;
+        placed.push(box);
+        svg.appendChild(sv("text", { x: x0, y: y0, fill: "#e8ecf1", "font-size": 11, "font-weight": c2.force ? 700 : 400, "pointer-events": "none", "paint-order": "stroke", stroke: "#11151b", "stroke-width": 3 }, label));
+      });
+
+      mapHost.textContent = "";
+      mapHost.appendChild(svg);
+    }
+
+    function drawTable() {
+      var p = st.period;
+      var cmp = IND_SORTS.filter(function (x) { return x.key === st.sort; })[0].cmp;
+      var list = rows.filter(function (r) { return st.quad === "all" || qOf(r) === st.quad; }).sort(function (a, b) { return cmp(a, b, p); });
+      count.textContent = num(list.length) + "業種";
       tbody.textContent = "";
       list.forEach(function (r) {
-        var open = !!st.open[r.name];
-        var btn = h("button", { type: "button", class: "rowbtn", "aria-expanded": open ? "true" : "false", title: r.name_en || r.name }, r.name, r.sector ? h("small", { text: r.sector }) : null);
-        btn.addEventListener("click", function () { st.open[r.name] = !st.open[r.name]; draw(); });
+        var open = !!st.open[r.name], q = qOf(r);
+        var btn = h("button", { type: "button", class: "rowbtn", "aria-expanded": open ? "true" : "false", title: r.name_en || r.name },
+          h("i", { class: "qdot", style: "background:" + (q ? QUAD[q].color : "#4a5564"), title: q ? QUAD[q].name + "（" + QUAD[q].desc + "）" : "" }), r.name, r.sector ? h("small", { text: r.sector }) : null);
+        btn.addEventListener("click", function () { st.open[r.name] = !st.open[r.name]; drawTable(); });
         var heat = h("div", { class: "heat", role: "img", "aria-label": r.name + "の順位の推移" });
         r.hist.forEach(function (rk, i) {
           heat.appendChild(h("i", { style: "background:" + heatColor(rk, ind.ranked), title: (dates[i] ? md(dates[i]) + " " : "") + (rk == null ? "" : rk + "位") }));
         });
-        tbody.appendChild(h("tr", null,
+        var fl = r.flow[p];
+        tbody.appendChild(h("tr", { class: r.name === st.sel ? "sel" : "" },
           h("td", { class: "l", text: String(r.rank) }),
           h("td", { class: "l nm" }, btn),
           h("td", { class: "hide-sm", text: String(r.members) }),
           h("td", { class: "rscell" }, h("span", { class: "bar", style: "width:" + Math.max(0, Math.min(100, r.rs)) + "%" }), h("b", { text: r.rs.toFixed(1) })),
+          h("td", { class: "hide-sm " + (fl == null ? "" : fl >= 0 ? "up" : "down"), text: pctSigned(fl, 0) }),
           deltaTd(r.d5, "hide-sm"),
           deltaTd(r.d20, ""),
           h("td", { class: "hide-sm" + (r.nh > 0 ? " up" : ""), text: r.nh > 0 ? String(r.nh) : "–" }),
@@ -777,25 +1006,41 @@ table.recent td, table.recent th { padding: 4px 8px; }
           r.top.forEach(function (t) {
             chipsBox.appendChild(h("a", { class: t[2] ? "nh" : "", href: finviz(t[0]), target: "_blank", rel: "noopener", text: t[0] + " " + t[1] }));
           });
-          tbody.appendChild(h("tr", { class: "detail" }, h("td", { colspan: "11" },
+          tbody.appendChild(h("tr", { class: "detail" }, h("td", { colspan: "12" },
             h("div", { class: "sub", text: "RS上位の銘柄（枠つき＝今日の新高値）" + (r.name_en && r.name_en !== r.name ? "　原語：" + r.name_en : "") }), chipsBox)));
         }
       });
     }
-    draw();
+
+    function refresh() { drawChips(); drawInfo(); drawTable(); drawMap(); }
+    drawChips(); drawInfo(); drawTable();
 
     var rb = document.getElementById("ind-rules-body");
     rb.textContent = "";
     var ul = h("ul");
     [
-      "RS平均：業種に属する母集団の銘柄の、RSレーティング（1〜99）の平均。この値の高い順が順位。",
+      "RS平均：業種に属する母集団の銘柄の、RSレーティング（1〜99）の平均。この値の高い順が順位。母集団全体の平均が50なので、50が市場平均。",
+      "資金の向き：各銘柄・各日について、終値が日中の値幅（高値〜安値）のどこで引けたかを−1〜+1にし（高値引け＝+1、安値引け＝−1、真ん中＝0）、その日の売買代金に掛けて足し合わせる（チャイキン・マネーフローの考え方）。業種の中の全銘柄の合計を、同じ期間の売買代金の合計で割った割合。プラスは資金流入、マイナスは流出。1週＝5営業日、1か月＝20営業日、3か月＝60営業日。",
+      "4象限：RS平均が50以上かどうかと、資金の向きが0以上かどうかで分ける。主導＝RS強・資金流入（強い業種に資金が入っている）、失速注意＝RS強・資金流出（強いが資金が抜けている。利食いや分配の疑い）、改善＝RS弱・資金流入（弱いが資金が入り始めた。底入れの兆し）、劣後＝RS弱・資金流出。",
+      "資金が入っている銘柄：業種の中で、その期間の資金の向きがプラスの銘柄の割合。業種の資金流入が1銘柄だけの大口によるものか、広く入っているかの目安。",
+      "軌跡：選んだ業種の、1週間おき・4週前からいままでの位置。点線の先がいまの位置。",
       "5日・20日：その営業日数前の順位との差。▲は順位が上がった数、▼は下がった数。",
       "新高値・新安値：今日、その業種の母集団の中で52週高値・52週安値を更新した銘柄の数。高値圏＝終値が52週高値の" + (100 - bd.fixed.NEAR_HIGH_PCT) + "%以上にいる銘柄の割合。20日騰落は中央値。",
-      "順位の推移：5営業日ごとに26週ぶんの順位を並べた帯。青が上位、灰色が中位、赤が下位。マウスを乗せると日付と順位が出る。"
+      "順位の推移：5営業日ごとに26週ぶんの順位を並べた帯。1本が1週間で、左が26週前、右が最新。青が上位、灰色が中位、赤が下位。マウスを乗せると日付と順位が出る。"
     ].forEach(function (x) { ul.appendChild(h("li", { text: x })); });
     rb.appendChild(ul);
-    rb.appendChild(h("p", { text: "業種の分類はNasdaqのもの（約150種）で、日本語名は当サイトの対応表による。行のボタンにマウスを乗せると英語の原語が出る。SPAC（白紙小切手会社）は除く。母集団の条件とRSレーティングの作り方は「新高値・新安値」タブの集計ルールと同じ。" }));
+    rb.appendChild(h("p", { text: "業種の分類はNasdaqのもの（約150種）で、日本語名は当サイトの対応表による。行のボタンにマウスを乗せると英語の原語が出る。SPAC（白紙小切手会社）は除く。母集団の条件とRSレーティングの作り方は「新高値・新安値」タブの集計ルールと同じ。資金の向きは日足の高値・安値・終値・出来高から計算した推計で、機関投資家の実際の売買を直接見たものではない。" }));
     document.getElementById("ind-rules").hidden = false;
+
+    var resizeQueued = false;
+    return function () {
+      drawMap();
+      window.addEventListener("resize", function () {
+        if (resizeQueued) return;
+        resizeQueued = true;
+        requestAnimationFrame(function () { resizeQueued = false; if (ctx.view === "ind") drawMap(); });
+      });
+    };
   }
 
   function renderBreadthMeta(bd) {
@@ -839,7 +1084,7 @@ table.recent td, table.recent th { padding: 4px 8px; }
       return;
     }
     ctx.builders.nh = buildNHView(nh, bd, market);
-    buildIndustryView(ind, bd);
+    ctx.builders.ind = buildIndustryView(ind, bd);
     renderBreadthMeta(bd);
   }
 
@@ -871,6 +1116,11 @@ table.recent td, table.recent th { padding: 4px 8px; }
       if (data.schema !== 2) throw new Error("データの形式が古い。GitHubのActionsを手動で実行して作り直すこと");
       document.getElementById("asof").textContent = "データ " + md(data.asof) + " 引け分　／　更新 " + jst(data.generated_at) + "（日本時間）";
       showStale(data.asof);
+      if (data.pending) {
+        var pend = document.getElementById("pending");
+        pend.hidden = false;
+        pend.textContent = md(data.pending) + " の引け後データは、米国の引けから30分たつまで確定扱いにしないため、今回は使っていない。次の自動更新（日本時間 毎朝7:30ごろ）で反映される。";
+      }
       var built = data.indices.map(buildPanel);
       built.forEach(function (b) { app.appendChild(b.panel); });
       ctx.builders.index = function () {

@@ -44,6 +44,9 @@ DIV_LOOKBACK = 60  # 乖離判定で「高値」「ピーク」を見る営業�
 NEAR_HIGH = 0.98  # 「高値圏」＝52週高値の98%以上
 HIST_WEEKS = 26  # 業種の順位推移（週）
 LIST_MAX = {"highs": 400, "lows": 200}  # 一覧に載せる最大銘柄数
+FLOW_WINDOWS = (5, 20, 60)  # 資金の向きを見る期間（営業日）＝1週・1か月・3か月
+TRAIL_POINTS = 5  # 軌跡に使う点の数（1週間おき。いまと4週前まで）
+RS_CENTER = 50.0  # 4象限の縦線。RSレーティングは母集団の順位なので、50＝市場平均
 
 FIXED = {
     "YEAR_N": YEAR_N,
@@ -51,6 +54,8 @@ FIXED = {
     "NHNL_MA": NHNL_MA,
     "DIV_LOOKBACK": DIV_LOOKBACK,
     "NEAR_HIGH_PCT": int(round((1 - NEAR_HIGH) * 100)),
+    "FLOW_WINDOWS": list(FLOW_WINDOWS),
+    "RS_CENTER": RS_CENTER,
 }
 
 
@@ -120,7 +125,8 @@ def compute_core(
         part = (c / c.shift(n) - 1.0) * w
         score = part if score is None else score + part
 
-    eligible = (c >= float(cfg["min_price"])) & (dollar_vol >= float(cfg["min_dollar_volume"])) & score.notna()
+    ok_hist, ok_price, ok_dv = score.notna(), c >= float(cfg["min_price"]), dollar_vol >= float(cfg["min_dollar_volume"])
+    eligible = ok_price & ok_dv & ok_hist
     pct_rank = score.where(eligible).rank(axis=1, pct=True)
     rs = 1.0 + pct_rank * 98.0  # 1〜99
 
@@ -129,7 +135,27 @@ def compute_core(
     if real is not None:  # 取引のなかった日（前日値で埋めた日）は数えない
         nh, nl = nh & real, nl & real
     vol_avg = v.shift(1).rolling(DV_N).mean()  # 当日を含まない直近50日の平均出来高
-    return {"close": c, "hi52": hi52, "rs": rs, "eligible": eligible, "nh": nh, "nl": nl, "vol_ratio": v / vol_avg.where(vol_avg > 0)}
+
+    # 資金の向き（チャイキン・マネーフローの考え方）。終値が日中の値幅の上寄りで引けた日は買い、下寄りは売りとみなし、
+    # その日の売買代金を +1〜−1 の係数で配分する。高値＝安値の日は0。売買のない日は売買代金0なので影響しない
+    spread = h - lo
+    mfm = (((c - lo) - (h - c)) / spread.where(spread > 0)).fillna(0.0).clip(-1.0, 1.0)
+    dv_day = (c * v).fillna(0.0)
+    mf_dv = (mfm * dv_day).where(eligible, 0.0)
+    dv_el = dv_day.where(eligible, 0.0)
+
+    # 母集団の内訳（最終日）。履歴 → 株価 → 売買代金 の順に除外した数
+    funnel = {
+        "all": int(len(c.columns)),
+        "short_history": int((~ok_hist.iloc[-1]).sum()),
+        "low_price": int((ok_hist & ~ok_price).iloc[-1].sum()),
+        "low_dollar_volume": int((ok_hist & ok_price & ~ok_dv).iloc[-1].sum()),
+        "eligible": int(eligible.iloc[-1].sum()),
+    }
+    return {
+        "close": c, "hi52": hi52, "rs": rs, "eligible": eligible, "nh": nh, "nl": nl,
+        "vol_ratio": v / vol_avg.where(vol_avg > 0), "mf_dv": mf_dv, "dv_el": dv_el, "funnel": funnel,
+    }
 
 
 def count_series(core: dict[str, Any]) -> pd.DataFrame:
@@ -143,6 +169,7 @@ def count_series(core: dict[str, Any]) -> pd.DataFrame:
             "nl": nl_n.where(el_n > 0),
             "net": net,
             "net10": net.rolling(NHNL_MA, min_periods=NHNL_MA).mean(),
+            "cum": net.fillna(0.0).cumsum(),  # 累積NH-NL（ハイロー・ライン）
             "eligible": el_n,
         }
     )
@@ -230,6 +257,40 @@ def industry_table(
 
     dates = [str(d) for d in rs.index[-w:]]
     pick = [last - 5 * k for k in range(HIST_WEEKS - 1, -1, -1) if last - 5 * k >= 0]
+    trail_idx = pick[-TRAIL_POINTS:]
+
+    # 資金の向き：業種ごと・日ごとの「符号つき売買代金」と「売買代金」を累積しておき、期間の差で割る
+    mf_w = core["mf_dv"].iloc[-w:].to_numpy()
+    dv_w = core["dv_el"].iloc[-w:].to_numpy()
+    cum_mf = np.vstack([np.zeros(len(names)), np.cumsum(mf_w @ onehot, axis=0)])
+    cum_dv = np.vstack([np.zeros(len(names)), np.cumsum(dv_w @ onehot, axis=0)])
+    cum_mf_all = np.concatenate([[0.0], np.cumsum(mf_w.sum(axis=1))])
+    cum_dv_all = np.concatenate([[0.0], np.cumsum(dv_w.sum(axis=1))])
+
+    def flow_at(i: int, win: int) -> np.ndarray:
+        if i + 1 - win < 0:
+            return np.full(len(names), np.nan)
+        num = cum_mf[i + 1] - cum_mf[i + 1 - win]
+        den = cum_dv[i + 1] - cum_dv[i + 1 - win]
+        return np.where(den > 0, num / np.where(den > 0, den, 1.0), np.nan)
+
+    def market_flow(win: int) -> float | None:
+        den = cum_dv_all[last + 1] - cum_dv_all[last + 1 - win]
+        return round(float((cum_mf_all[last + 1] - cum_mf_all[last + 1 - win]) / den), 3) if last + 1 - win >= 0 and den > 0 else None
+
+    flow_last = {win: flow_at(last, win) for win in FLOW_WINDOWS}
+    flow_trail = {win: [flow_at(i, win) for i in trail_idx] for win in FLOW_WINDOWS}
+    # 資金が広く入っているか：業種の中で、その期間に資金流入（正）だった銘柄の割合
+    pos_share = {}
+    for win in FLOW_WINDOWS:
+        num = core["mf_dv"].iloc[-win:].sum().to_numpy()
+        den = core["dv_el"].iloc[-win:].sum().to_numpy()
+        pos = ((den > 0) & (num > 0) & elig.iloc[-1].to_numpy()).astype(float)
+        pos_share[win] = pos @ onehot
+
+    def rnd(x: float, d: int = 3) -> float | None:
+        return None if x is None or np.isnan(x) else round(float(x), d)
+
     rows = []
     for name, j in code.items():
         if np.isnan(avg[last, j]):
@@ -264,10 +325,21 @@ def industry_table(
                 "top": [[t, round(float(v), 0), bool(nh.iloc[-1][t])] for t, v in top.items()],
                 "hist": [None if np.isnan(rank[i, j]) else int(rank[i, j]) for i in pick],
                 "rs_hist": [None if np.isnan(avg[i, j]) else round(float(avg[i, j]), 1) for i in pick],
+                "flow": {str(win): rnd(flow_last[win][j]) for win in FLOW_WINDOWS},
+                "flow_pos": {str(win): round(float(pos_share[win][j] / members * 100.0), 0) for win in FLOW_WINDOWS},
+                "rs_trail": [rnd(avg[i, j], 1) for i in trail_idx],
+                "flow_trail": {str(win): [rnd(a[j]) for a in flow_trail[win]] for win in FLOW_WINDOWS},
             }
         )
     rows.sort(key=lambda r: r["rank"])
-    return {"dates": [dates[i] for i in pick], "rows": rows, "ranked": int(np.sum(~np.isnan(avg[last])))}
+    return {
+        "dates": [dates[i] for i in pick],
+        "rows": rows,
+        "ranked": int(np.sum(~np.isnan(avg[last]))),
+        "windows": list(FLOW_WINDOWS),
+        "trail_dates": [dates[i] for i in trail_idx],
+        "market_flow": {str(win): market_flow(win) for win in FLOW_WINDOWS},
+    }
 
 
 # --------------------------------------------------------------------------------------
@@ -337,6 +409,7 @@ def build_payload(
     dv = divergence(idx, cs["net10"], cfg)
     disp = int(cfg["display_sessions"])
     tail = cs.index[-disp:]
+    cum = cs["cum"] - float(cs["cum"].loc[tail[0]])  # 表示の先頭を0にそろえる（累積は相対的な動きだけが意味を持つ）
     t = len(cs) - 1
 
     def num(x: Any, d: int = 2) -> float | None:
@@ -363,7 +436,7 @@ def build_payload(
             "schema": 2,
             "generated_at": now_iso,
             "asof": str(cs.index[t]),
-            "meta": {**meta, "eligible_today": int(cs["eligible"].iloc[t])},
+            "meta": {**meta, "eligible_today": int(cs["eligible"].iloc[t]), "funnel": core["funnel"]},
             "params": {k: cfg[k] for k in ("index_symbol", "min_price", "min_dollar_volume", "min_industry_members", "div_index_near", "div_breadth_drop")},
             "fixed": dict(FIXED),
             "series": {
@@ -372,6 +445,7 @@ def build_payload(
                 "nl": ints("nl"),
                 "net": ints("net"),
                 "net10": [num(x, 1) for x in cs.loc[tail, "net10"]],
+                "cum": [int(round(x)) for x in cum.loc[tail]],
                 "eligible": ints("eligible"),
                 "index": [num(x) for x in idx.loc[tail]],
                 "div": [int(x) for x in dv.loc[tail, "on"]],

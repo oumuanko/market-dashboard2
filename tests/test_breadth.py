@@ -173,8 +173,49 @@ class Behavior(unittest.TestCase):
         self.assertEqual(int(cs["net"].iloc[-1]), int(cs["nh"].iloc[-1] - cs["nl"].iloc[-1]))
         self.assertEqual(int(cs["eligible"].iloc[-1]), int(core["eligible"].iloc[-1].sum()))
         self.assertAlmostEqual(cs["net10"].iloc[-1], cs["net"].iloc[-10:].mean())  # 10日単純平均
+        self.assertAlmostEqual(cs["cum"].iloc[-1], cs["net"].fillna(0).sum())  # 累積NH-NL
+        self.assertAlmostEqual(cs["cum"].iloc[-1] - cs["cum"].iloc[-2], cs["net"].iloc[-1])
         self.assertTrue(np.isnan(cs["net"].iloc[10]))  # 母集団がまだない序盤は空
         self.assertTrue(np.isnan(cs["net10"].iloc[10]))
+
+    def test_money_flow_follows_where_the_close_sits_in_the_range(self):
+        close, high, low, vol = scenario()
+        h, lo, c = high.copy(), low.copy(), close.copy()
+        last = c.index[-1]
+        for sym, (hh, ll, cc) in {"X1": (51.0, 49.0, 51.0), "X2": (51.0, 49.0, 49.0), "X3": (51.0, 49.0, 50.0), "X4": (50.0, 50.0, 50.0)}.items():
+            h.loc[last, sym], lo.loc[last, sym], c.loc[last, sym] = hh, ll, cc
+        core = B.compute_core(c, h, lo, vol, CFG)
+        dv = lambda sym: float(c.loc[last, sym] * vol.loc[last, sym])  # noqa: E731
+        self.assertAlmostEqual(core["mf_dv"].loc[last, "X1"], dv("X1"))  # 高値引け＝全額流入
+        self.assertAlmostEqual(core["mf_dv"].loc[last, "X2"], -dv("X2"))  # 安値引け＝全額流出
+        self.assertAlmostEqual(core["mf_dv"].loc[last, "X3"], 0.0)  # 真ん中＝0
+        self.assertAlmostEqual(core["mf_dv"].loc[last, "X4"], 0.0)  # 高値＝安値の日は0（ゼロ除算しない）
+        self.assertAlmostEqual(core["dv_el"].loc[last, "X1"], dv("X1"))
+        self.assertTrue(np.isfinite(core["mf_dv"].to_numpy()).all())
+
+    def test_money_flow_ignores_ineligible_stocks(self):
+        close, high, low, vol = synthetic_universe()
+        core = B.compute_core(close, high, low, vol, CFG)
+        self.assertEqual(float(core["mf_dv"]["T00"].abs().sum()), 0.0)  # 株価10ドル未満
+        self.assertEqual(float(core["dv_el"]["T01"].sum()), 0.0)  # 売買代金不足
+
+    def test_universe_funnel_adds_up(self):
+        close, high, low, vol = synthetic_universe()
+        f = B.compute_core(close, high, low, vol, CFG)["funnel"]
+        self.assertEqual(f["all"], close.shape[1])
+        self.assertEqual(f["short_history"] + f["low_price"] + f["low_dollar_volume"] + f["eligible"], f["all"])
+        self.assertEqual(f["eligible"], int(B.compute_core(close, high, low, vol, CFG)["eligible"].iloc[-1].sum()))
+        self.assertGreaterEqual(f["low_price"], 1)  # T00（株価10ドル未満）
+        self.assertGreaterEqual(f["low_dollar_volume"], 1)  # T01
+
+    def test_funnel_counts_short_history_first(self):
+        close, high, low, vol = scenario()
+        c, h, lo = close.copy(), high.copy(), low.copy()
+        c.loc[c.index[:-100], "X2"] = np.nan  # 上場して100日しかたっていない銘柄
+        h.loc[h.index[:-100], "X2"] = np.nan
+        lo.loc[lo.index[:-100], "X2"] = np.nan
+        f = B.compute_core(c, h, lo, vol, CFG)["funnel"]
+        self.assertEqual(f["short_history"], 1)
 
     def test_vol_ratio_uses_prior_50_days(self):
         close, high, low, vol = scenario()
@@ -274,7 +315,13 @@ def fake_core(n_days=70):
     close = pd.DataFrame(100.0, index=dates, columns=cols)
     hi52 = pd.DataFrame(100.0, index=dates, columns=cols)
     close.loc[dates[-1], ["B0", "B1", "B2", "B3"]] = 80.0  # Bは高値から20%下（高値圏ではない）
-    return {"rs": rs, "eligible": elig, "nh": nh, "nl": nl, "close": close, "hi52": hi52}
+    # 資金の向き。売買代金は全銘柄1000。A＝毎日+600（流入）、B＝毎日−300（流出）、Cは長く0で、最後の5日だけ+1000（全額流入）
+    dv_el = pd.DataFrame(1000.0, index=dates, columns=cols)
+    mf_dv = pd.DataFrame(0.0, index=dates, columns=cols)
+    mf_dv.loc[:, [c for c in cols if c[0] == "A"]] = 600.0
+    mf_dv.loc[:, [c for c in cols if c[0] == "B"]] = -300.0
+    mf_dv.loc[dates[-5:], [c for c in cols if c[0] == "C"]] = 1000.0
+    return {"rs": rs, "eligible": elig, "nh": nh, "nl": nl, "close": close, "hi52": hi52, "mf_dv": mf_dv, "dv_el": dv_el}
 
 
 class Industries(unittest.TestCase):
@@ -286,6 +333,40 @@ class Industries(unittest.TestCase):
         self.en = pd.Series({c: {"A": "Alpha Industry", "B": "Beta Industry", "C": "Gamma Industry"}[c[0]] for c in cols})
         self.out = B.industry_table(self.core, self.ind, self.sec, CFG, 60, self.en)
         self.rows = {r["name"]: r for r in self.out["rows"]}
+
+    def test_money_flow_by_period(self):
+        a, b, g = self.rows["Alpha"], self.rows["Beta"], self.rows["Gamma"]
+        self.assertEqual(a["flow"], {"5": 0.6, "20": 0.6, "60": 0.6})
+        self.assertEqual(b["flow"], {"5": -0.3, "20": -0.3, "60": -0.3})
+        self.assertEqual(g["flow"], {"5": 1.0, "20": 0.25, "60": 0.083})  # 最後の5日だけ流入なので、期間が長いほど薄まる
+        self.assertEqual(self.out["windows"], [5, 20, 60])
+        # 市場全体：1日12000のうち、A・Bで+1200、Cの最後の5日は+4000
+        self.assertEqual(self.out["market_flow"]["5"], round(5200 / 12000, 3))
+        self.assertEqual(self.out["market_flow"]["20"], round((20 * 1200 + 5 * 4000) / (20 * 12000), 3))
+
+    def test_money_flow_breadth_counts_members_with_inflow(self):
+        self.assertEqual(self.rows["Alpha"]["flow_pos"]["20"], 100.0)
+        self.assertEqual(self.rows["Beta"]["flow_pos"]["20"], 0.0)
+        self.core["mf_dv"].loc[:, "A0"] = -100.0  # 4銘柄のうち1銘柄だけ流出に変える
+        out = B.industry_table(self.core, self.ind, self.sec, CFG, 60, self.en)
+        alpha = {r["name"]: r for r in out["rows"]}["Alpha"]
+        self.assertEqual(alpha["flow_pos"]["5"], 75.0)
+        self.assertEqual(alpha["flow"]["5"], round((3 * 600 - 100) / 4000, 3))
+
+    def test_trails_are_weekly_and_end_at_today(self):
+        g = self.rows["Gamma"]
+        self.assertEqual(len(g["rs_trail"]), 5)
+        self.assertEqual(g["rs_trail"][-1], g["rs"])
+        self.assertEqual(g["flow_trail"]["5"], [0.0, 0.0, 0.0, 0.0, 1.0])  # 4週間は流入なし、直近の週だけ流入
+        self.assertEqual(g["flow_trail"]["5"][-1], g["flow"]["5"])
+        self.assertEqual(len(self.out["trail_dates"]), 5)
+        self.assertEqual(self.out["trail_dates"][-1], str(self.core["rs"].index[-1]))
+
+    def test_flow_is_empty_when_history_is_shorter_than_the_period(self):
+        out = B.industry_table(fake_core(n_days=40), self.ind, self.sec, CFG, 60, self.en)
+        a = {r["name"]: r for r in out["rows"]}["Alpha"]
+        self.assertEqual(a["flow"]["60"], None)  # 60日ぶんの履歴がない
+        self.assertEqual(a["flow"]["20"], 0.6)
 
     def test_ranks_and_average(self):
         self.assertEqual(self.rows["Alpha"]["rank"], 1)
@@ -364,6 +445,17 @@ class Payload(unittest.TestCase):
         self.assertEqual(p["summary"]["nl"], s["nl"][-1])
         self.assertEqual(p["summary"]["net"], s["nh"][-1] - s["nl"][-1])
         self.assertEqual(p["summary"]["net"], s["net"][-1])
+        self.assertEqual(len(s["cum"]), 260)
+        self.assertEqual(s["cum"][0], 0)  # 累積は表示の先頭を0にそろえる
+        self.assertEqual(s["cum"][-1] - s["cum"][-2], s["net"][-1])
+        f = p["meta"]["funnel"]
+        self.assertEqual(f["all"], len(syms))
+        self.assertEqual(f["short_history"] + f["low_price"] + f["low_dollar_volume"] + f["eligible"], f["all"])
+        self.assertEqual(f["eligible"], p["summary"]["eligible"])
+        r0 = p["industries"]["rows"][0]
+        self.assertEqual(set(r0["flow"]), {"5", "20", "60"})
+        self.assertEqual(len(r0["flow_trail"]["20"]), 5)
+        self.assertEqual(p["industries"]["windows"], [5, 20, 60])
         self.assertEqual(p["summary"]["nh"], len(p["highs"]))  # 一覧は当日の新高値すべて（上限未満のとき）
         self.assertEqual(p["summary"]["nl"], len(p["lows"]))
         self.assertGreater(p["summary"]["nh"] + p["summary"]["nl"], 0)

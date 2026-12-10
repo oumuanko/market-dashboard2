@@ -76,8 +76,16 @@ def synthetic_breadth(seed: int = 5, n_days: int = 780, n_stocks: int = 900):
         ret[:, j] = rng.normal(d, rng.uniform(0.014, 0.026))
     start = rng.uniform(12, 150, n_stocks)
     close = pd.DataFrame(start * np.cumprod(1 + ret, axis=0), index=cal, columns=syms)
-    high = close * (1 + rng.uniform(0, 0.015, close.shape))
-    low = close * (1 - rng.uniform(0, 0.015, close.shape))
+    # 値幅のどこで引けるか（0＝安値引け、1＝高値引け）。業種ごとに資金の向きが違う場面を作る
+    ind_tilt = rng.normal(0.0, 0.10, len(INDUSTRIES))
+    ind_tilt[[20, 21, 22]] += 0.25  # RSは弱いが資金が入っている（改善）
+    ind_tilt[1] -= 0.25  # RSは強いが資金が抜けている（失速注意）
+    tilt = np.tile(ind_tilt[ind_of], (n_days, 1))
+    tilt[-60:, :] += np.where(np.isin(ind_of, list(leaders)), 0.18, -0.05)
+    loc = np.clip(rng.normal(0.5 + tilt, 0.25), 0.02, 0.98)
+    width = close.to_numpy() * rng.uniform(0.01, 0.03, close.shape)
+    low = pd.DataFrame(close.to_numpy() - loc * width, index=cal, columns=syms)
+    high = pd.DataFrame(close.to_numpy() + (1 - loc) * width, index=cal, columns=syms)
     vol = pd.DataFrame(rng.lognormal(13.5, 0.5, close.shape), index=cal, columns=syms)
     w = rng.lognormal(0, 1, n_stocks) * np.where(np.isin(ind_of, list(leaders)), 6.0, 1.0)  # 指数は先導業種の比重が大きい
     index_close = pd.Series((close * w).sum(axis=1).to_numpy(), index=cal)

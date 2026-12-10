@@ -63,10 +63,21 @@ def fetch_history(symbol: str, years: int, retries: int = 3) -> pd.DataFrame:
     raise RuntimeError(f"{symbol}: 取得に失敗した（{last_err}）")
 
 
-def drop_unfinished_bar(df: pd.DataFrame, now_utc: datetime) -> pd.DataFrame:
-    """場中に実行された場合、その日の途中の足は使わない（確定した終値だけで判定する）。"""
+def unfinished_date(df: pd.DataFrame, now_utc: datetime) -> str | None:
+    """最後の足が「まだ確定扱いにしない足」ならその日付を返す。
+
+    米国の引け（現地16:00）から30分たつまでは、取得元の終値・出来高が確定していないことがあるので使わない。
+    日本時間では、冬は6:30、夏は5:30より前。毎朝7:30の自動実行はこの後なので、通常は引っかからない。
+    """
     et = now_utc.astimezone(ZoneInfo("America/New_York"))
     if df.iloc[-1]["date"] == et.strftime("%Y-%m-%d") and (et.hour, et.minute) < (16, 30):
+        return str(df.iloc[-1]["date"])
+    return None
+
+
+def drop_unfinished_bar(df: pd.DataFrame, now_utc: datetime) -> pd.DataFrame:
+    """場中や引け直後に実行された場合、その日の足は使わない（確定した終値だけで判定する）。"""
+    if unfinished_date(df, now_utc):
         return df.iloc[:-1].reset_index(drop=True)
     return df
 
@@ -80,7 +91,7 @@ def validate(name: str, df: pd.DataFrame, now_utc: datetime) -> None:
         raise RuntimeError(f"{name}: 最終日が{df.iloc[-1]['date']}で{age}日前のまま。取得元が止まっている可能性")
 
 
-def build_payload(frames: dict[str, pd.DataFrame], cfg: dict, now_utc: datetime) -> dict:
+def build_payload(frames: dict[str, pd.DataFrame], cfg: dict, now_utc: datetime, pending: str | None = None) -> dict:
     rules = merge_rules(cfg.get("rules"))
     display = int(cfg.get("display_sessions", 260))
     indices = []
@@ -91,6 +102,7 @@ def build_payload(frames: dict[str, pd.DataFrame], cfg: dict, now_utc: datetime)
         "schema": 2,
         "generated_at": now_utc.isoformat(timespec="seconds"),
         "asof": max(i["summary"]["date"] for i in indices),
+        "pending": pending,  # 確定待ちのため使わなかった足の日付（なければ None）
         "rules": {**rules, "fixed": dict(FIXED)},
         "indices": indices,
     }
@@ -118,14 +130,16 @@ def main() -> int:
     now_utc = datetime.now(timezone.utc)
 
     frames: dict[str, pd.DataFrame] = {}
+    pending: str | None = None
     for spec in cfg["indices"]:
         df = fetch_history(spec["symbol"], int(cfg.get("history_years", 5)))
+        pending = unfinished_date(df, now_utc) or pending
         df = drop_unfinished_bar(df, now_utc)
         validate(spec["name"], df, now_utc)
         frames[spec["key"]] = df
         print(f"{spec['name']}: {len(df)}本 最終日 {df.iloc[-1]['date']}")
 
-    payload = build_payload(frames, cfg, now_utc)
+    payload = build_payload(frames, cfg, now_utc, pending)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
