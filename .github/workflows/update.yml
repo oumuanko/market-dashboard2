@@ -1,8 +1,14 @@
 name: update-and-deploy
 
 on:
-  # 米国市場の引け後（日本時間 火〜土の朝7:30ごろ）に自動実行。夏時間・冬時間どちらでも引け後になる
+  # 米国市場の引け（東部時間16:00）の約40分後に自動実行する。
+  #   冬時間：UTC 21:40 ＝ 日本時間 6:40 ごろ／夏時間：UTC 20:40 ＝ 日本時間 5:40 ごろ
+  #   季節に合わないほうは gate ジョブが見送る（失敗ではなく「スキップ」と表示される）
+  #   日本時間 7:30 は保険。引けから時間がたって取得元のデータが落ち着いたあとの取り直しを兼ねる
+  # 定期実行は混み合うと数分〜十数分遅れることがある（GitHubの仕様）
   schedule:
+    - cron: "40 21 * * 1-5"
+    - cron: "40 20 * * 1-5"
     - cron: "30 22 * * 1-5"
   # Actionsタブの「Run workflow」から手動実行
   workflow_dispatch:
@@ -20,7 +26,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: python3 scripts/gate.py
+
   build:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,7 +59,22 @@ jobs:
       - name: Run tests
         run: python -m unittest discover tests
 
+      # 前回公開したデータを取ってくる（取り直した数字と見比べる監査用。取れなくても続行）
+      - name: Fetch previously published data
+        continue-on-error: true
+        run: |
+          mkdir -p prev
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          base="https://${owner}.github.io/${repo}/data"
+          stamp="$(date +%s)"
+          curl -fsS --max-time 30 -H "Cache-Control: no-cache" -o prev/market.json "${base}/market.json?t=${stamp}" || rm -f prev/market.json
+          curl -fsS --max-time 30 -H "Cache-Control: no-cache" -o prev/breadth.json "${base}/breadth.json?t=${stamp}" || rm -f prev/breadth.json
+          ls -l prev || true
+
       - name: Fetch prices and build data
+        env:
+          PREV_DIR: prev
         run: python scripts/update_market.py
 
       - uses: actions/configure-pages@v5
