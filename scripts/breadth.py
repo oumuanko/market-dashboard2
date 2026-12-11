@@ -44,6 +44,8 @@ DIV_LOOKBACK = 60  # 乖離判定で「高値」「ピーク」を見る営業�
 NEAR_HIGH = 0.98  # 「高値圏」＝52週高値の98%以上
 HIST_WEEKS = 26  # 業種の順位推移（週）
 LIST_MAX = {"highs": 400, "lows": 200}  # 一覧に載せる最大銘柄数
+HELD_RATIO = 0.95  # 最終日に値が入っていた銘柄数が、直近の通常日の何割を下回ったら「取得元の反映待ち」とみなすか
+HELD_LOOKBACK = 5  # 通常日の銘柄数を、最終日の前の何営業日の中央値で決めるか
 FLOW_WINDOWS = (5, 20, 60)  # 資金の向きを見る期間（営業日）＝1週・1か月・3か月
 TRAIL_POINTS = 5  # 軌跡に使う点の数（1週間おき。いまと4週前まで）
 RS_CENTER = 50.0  # 4象限の縦線。RSレーティングは母集団の順位なので、50＝市場平均
@@ -98,6 +100,22 @@ def align_frames(per_ticker: dict[str, pd.DataFrame], calendar: pd.Index, gap_li
             frame = frame.ffill(limit=gap_limit)
         out[field] = frame
     return out
+
+
+def incomplete_last_day(real: pd.DataFrame, min_ratio: float = HELD_RATIO, lookback: int = HELD_LOOKBACK) -> dict[str, Any] | None:
+    """最終日の株価が、取得元にまだ出そろっていないかを調べる。
+
+    引けの直後は、取得元（Yahoo!）がすべての銘柄の最終日の値を入れ終えていないことがある。そのまま数えると
+    新高値・新安値が実際より少なく出る。最終日に実際の値があった銘柄数が、直前の数営業日の中央値の
+    min_ratio（95%）に満たなければ、その日は使わない。返り値は None（問題なし）か、使わない日の情報。
+    """
+    if len(real) < lookback + 2:
+        return None
+    have = int(real.iloc[-1].sum())
+    expected = int(real.iloc[-lookback - 1 : -1].sum(axis=1).median())
+    if expected <= 0 or have >= expected * min_ratio:
+        return None
+    return {"date": str(real.index[-1]), "have": have, "expected": expected, "ratio": round(have / expected, 4)}
 
 
 # --------------------------------------------------------------------------------------

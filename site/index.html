@@ -608,6 +608,13 @@ table.recent td, table.recent th { padding: 4px 8px; }
     return wrap;
   }
 
+  // 全米国株の最終日が取得元に出そろっていなかったとき（その日を使わなかった理由）
+  function heldNote(bd) {
+    var hb = bd.meta && bd.meta.held_back;
+    if (!hb) return null;
+    return noteBox(md(hb.date) + " の株価は、取得元にまだ出そろっていなかった（値が入った銘柄が通常の" + Math.round(hb.ratio * 100) + "%）ため使っていない。この集計は " + md(bd.asof) + " 引けまで。次の自動更新で反映される。");
+  }
+
   function noteBox(text) { return h("div", { class: "note", text: text }); }
 
   // 直近10営業日の新高値・新安値（スマホではチャートに触れないので、数字をそのまま並べる）
@@ -646,6 +653,8 @@ table.recent td, table.recent th { padding: 4px 8px; }
     });
     var panel = h("section", { class: "panel", "aria-label": "新高値・新安値（NH-NL）" },
       h("div", { class: "head" }, h("h2", { text: "新高値・新安値（NH-NL）" }), h("div", { class: "px sub", text: "データ " + md(bd.asof) + " 引け" })));
+    var held = heldNote(bd);
+    if (held) panel.appendChild(held);
     if (m.timed_out || m.coverage_pct < 90) panel.appendChild(noteBox("一部の銘柄を取得できなかった（取得率 " + m.coverage_pct + "%）。件数は目安として見ること。"));
     if (market && market.asof !== bd.asof) panel.appendChild(noteBox("全米国株の集計の最終日（" + md(bd.asof) + "）が、指数ページのデータ（" + md(market.asof) + "）と違う。"));
     panel.appendChild(h("div", { class: "band", "data-c": state }, h("div", { class: "label", text: label }), h("p", { class: "why", text: dv.reason })));
@@ -766,6 +775,8 @@ table.recent td, table.recent th { padding: 4px 8px; }
       panel.appendChild(h("p", { class: "empty", text: "業種の情報を取得できなかったため、業種別の集計はない。（業種付きの銘柄一覧が取れなかった可能性がある）" }));
       return null;
     }
+    var held2 = heldNote(bd);
+    if (held2) panel.appendChild(held2);
     var miss = bd.meta.untranslated || [];
     if (miss.length) panel.appendChild(noteBox("日本語の対応表にない業種名が" + miss.length + "件ある（英語のまま表示している）：" + miss.join(" ／ ") + "。この名前を知らせてもらえれば、日本語に直す。"));
     if (bd.meta.industry_known < bd.meta.fetched * 0.7) panel.appendChild(noteBox("業種が分かる銘柄は " + num(bd.meta.industry_known) + "/" + num(bd.meta.fetched) + " 銘柄だけ。業種の順位は目安として見ること。"));
@@ -1119,7 +1130,7 @@ table.recent td, table.recent th { padding: 4px 8px; }
       if (data.pending) {
         var pend = document.getElementById("pending");
         pend.hidden = false;
-        pend.textContent = md(data.pending) + " の引け後データは、米国の引けから30分たつまで確定扱いにしないため、今回は使っていない。次の自動更新（日本時間 毎朝7:30ごろ）で反映される。";
+        pend.textContent = md(data.pending) + " の引け後データは、米国の引けから30分たつまで確定扱いにしないため、今回は使っていない。次の自動更新（引けの約40分後＝日本時間 冬は6:40ごろ・夏は5:40ごろ、と7:30ごろ）か、手動実行で反映される。";
       }
       var built = data.indices.map(buildPanel);
       built.forEach(function (b) { app.appendChild(b.panel); });

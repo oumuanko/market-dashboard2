@@ -25,7 +25,7 @@ class UnfinishedBar(unittest.TestCase):
         self.assertEqual(M.unfinished_date(df, now), "2026-12-09")
         self.assertEqual(M.drop_unfinished_bar(df, now).iloc[-1]["date"], "2026-12-08")
 
-    def test_scheduled_run_at_7_30_jst_uses_it(self):
+    def test_safety_run_at_7_30_jst_uses_it(self):
         now = datetime(2026, 12, 9, 22, 30, tzinfo=timezone.utc)  # 日本時間 12/10 7:30 ＝ 米国東部 17:30
         df = frame("2026-12-09")
         self.assertIsNone(M.unfinished_date(df, now))
@@ -38,6 +38,22 @@ class UnfinishedBar(unittest.TestCase):
         late = datetime(2026, 7, 15, 21, 30, tzinfo=timezone.utc)  # 17:30
         self.assertEqual(M.unfinished_date(df, early), "2026-07-15")
         self.assertIsNone(M.unfinished_date(df, late))
+
+    def test_scheduled_run_40_minutes_after_the_close_uses_it_in_both_seasons(self):
+        winter = datetime(2026, 12, 9, 21, 41, tzinfo=timezone.utc)  # 米国東部 16:41（冬）＝日本時間 6:41
+        self.assertIsNone(M.unfinished_date(frame("2026-12-09"), winter))
+        df = frame("2026-07-15")
+        df.loc[:, "date"] = ["2026-07-13", "2026-07-14", "2026-07-15"]
+        summer = datetime(2026, 7, 15, 20, 41, tzinfo=timezone.utc)  # 米国東部 16:41（夏）＝日本時間 5:41
+        self.assertIsNone(M.unfinished_date(df, summer))
+
+    def test_settle_boundary_is_exactly_30_minutes(self):
+        df = frame("2026-12-09")
+        self.assertEqual(M.unfinished_date(df, datetime(2026, 12, 9, 21, 29, 59, tzinfo=timezone.utc)), "2026-12-09")  # 16:29:59
+        self.assertIsNone(M.unfinished_date(df, datetime(2026, 12, 9, 21, 30, 0, tzinfo=timezone.utc)))  # 16:30:00
+
+    def test_during_the_session_todays_bar_is_not_used(self):
+        self.assertEqual(M.unfinished_date(frame("2026-12-09"), datetime(2026, 12, 9, 18, 0, tzinfo=timezone.utc)), "2026-12-09")  # 13:00 ET
 
     def test_old_last_bar_is_never_pending(self):
         now = datetime(2026, 12, 9, 21, 18, tzinfo=timezone.utc)

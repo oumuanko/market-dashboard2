@@ -20,6 +20,7 @@ from typing import Callable
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audit  # noqa: E402
 import breadth  # noqa: E402
 import universe  # noqa: E402
 
@@ -135,6 +136,11 @@ def run(
         raise RuntimeError(f"株価を取得できた銘柄が少なすぎる（{len(prices)}/{len(directory)}銘柄）。取得元の制限の可能性")
 
     frames = breadth.align_frames(prices, calendar)
+    held = breadth.incomplete_last_day(frames["real"])
+    if held:  # 最終日が取得元に出そろっていない → その日は使わず、前日までで集計する
+        log(f"[breadth] {held['date']} は値が入った銘柄が{held['have']}/{held['expected']}（{held['ratio'] * 100:.0f}%）しかない。反映待ちとみなして使わない")
+        frames = {k: v.iloc[:-1] for k, v in frames.items()}
+        index_close = index_close.iloc[:-1]
     syms = list(frames["close"].columns)
     info = info_all.reindex(syms).fillna("")
     meta = {
@@ -146,6 +152,7 @@ def run(
         "untranslated": universe.untranslated(info)[:40],
         "timed_out": stats["timed_out"],
         "failed_chunks": stats["failed_chunks"],
+        "held_back": held,
         "seconds": round(time.time() - t0, 1),
     }
     payload = breadth.build_payload(frames, index_close, info, bcfg, meta, now_utc.isoformat(timespec="seconds"))
@@ -165,6 +172,11 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         payload = run(cfg, now_utc)
+        try:  # 監査（記録だけ。失敗しても更新は止めない）
+            cmp = audit.compare_breadth(audit.load_json(audit.prev_path("breadth.json")), payload)
+            audit.write_step_summary(audit.breadth_lines(payload["asof"], cmp, payload["meta"].get("held_back")))
+        except Exception as e:  # noqa: BLE001
+            print(f"[audit] 記録できなかった: {type(e).__name__}: {e}", file=sys.stderr)
         out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
         s, m = payload["summary"], payload["meta"]
         print(f"[breadth] {payload['asof']} 新高値 {s['nh']}・新安値 {s['nl']}・差 {s['net']:+d}（母集団{s['eligible']}）・乖離 {'警戒' if s['divergence']['on'] else 'なし'}・取得 {m['fetched']}/{m['universe']}銘柄・{m['seconds']}秒")

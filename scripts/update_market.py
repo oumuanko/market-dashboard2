@@ -10,21 +10,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audit  # noqa: E402
 from rules import FIXED, analyze, merge_rules  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 MIN_ROWS = 400
 MAX_STALE_DAYS = 6  # 3連休＋予備。これより古い最終日なら取得失敗とみなす
+SETTLE_MIN = 30  # 米国の引け（東部時間16:00）から何分たつまで、その日の足を確定扱いにしないか
 
 
 def normalize(raw: pd.DataFrame) -> pd.DataFrame:
@@ -66,13 +69,17 @@ def fetch_history(symbol: str, years: int, retries: int = 3) -> pd.DataFrame:
 def unfinished_date(df: pd.DataFrame, now_utc: datetime) -> str | None:
     """最後の足が「まだ確定扱いにしない足」ならその日付を返す。
 
-    米国の引け（現地16:00）から30分たつまでは、取得元の終値・出来高が確定していないことがあるので使わない。
-    日本時間では、冬は6:30、夏は5:30より前。毎朝7:30の自動実行はこの後なので、通常は引っかからない。
+    米国の引け（現地16:00）から SETTLE_MIN 分（30分）たつまでは、取得元の終値・出来高が確定していないことが
+    あるので使わない。日本時間では、冬は6:30、夏は5:30より前。
+    自動実行は引けの約40分後（冬は6:40ごろ・夏は5:40ごろ）なので、通常は引っかからない。
+    引っかかるのは、引けの直後に手動実行したときや、コードを更新した（push）ときだけ。
     """
     et = now_utc.astimezone(ZoneInfo("America/New_York"))
-    if df.iloc[-1]["date"] == et.strftime("%Y-%m-%d") and (et.hour, et.minute) < (16, 30):
-        return str(df.iloc[-1]["date"])
-    return None
+    last = str(df.iloc[-1]["date"])
+    if last != et.strftime("%Y-%m-%d"):
+        return None
+    settled_at = et.replace(hour=16, minute=0, second=0, microsecond=0) + timedelta(minutes=SETTLE_MIN)
+    return last if et < settled_at else None
 
 
 def drop_unfinished_bar(df: pd.DataFrame, now_utc: datetime) -> pd.DataFrame:
@@ -124,7 +131,10 @@ def main() -> int:
     parser.add_argument("--config", default=str(ROOT / "config.json"))
     parser.add_argument("--out", default=str(ROOT / "site" / "data" / "market.json"))
     parser.add_argument("--no-breadth", action="store_true", help="全米国株の集計を実行しない")
+    parser.add_argument("--prev-dir", default=os.environ.get("PREV_DIR", ""), help="前回公開したデータの置き場（監査用。なくてもよい）")
     args = parser.parse_args()
+    if args.prev_dir:
+        os.environ["PREV_DIR"] = args.prev_dir  # 全米国株の集計（別プロセス）にも渡る
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     now_utc = datetime.now(timezone.utc)
@@ -140,6 +150,12 @@ def main() -> int:
         print(f"{spec['name']}: {len(df)}本 最終日 {df.iloc[-1]['date']}")
 
     payload = build_payload(frames, cfg, now_utc, pending)
+    try:  # 監査（記録だけ。失敗しても更新は止めない）
+        cmp = audit.compare_index(audit.load_json(audit.prev_path("market.json")), frames)
+        names = {spec["key"]: spec["name"] for spec in cfg["indices"]}
+        audit.write_step_summary(audit.index_lines(now_utc, frames, names, pending, SETTLE_MIN, cmp))
+    except Exception as e:  # noqa: BLE001
+        print(f"[audit] 記録できなかった: {type(e).__name__}: {e}", file=sys.stderr)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

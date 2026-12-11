@@ -244,6 +244,38 @@ class Alignment(unittest.TestCase):
         self.assertEqual(list(out["close"].columns), ["GOOD"])
 
 
+class HeldBack(unittest.TestCase):
+    """最終日の株価が取得元に出そろっていないときは、その日を使わない。"""
+
+    def real(self, counts, n_syms=100):
+        dates = pd.bdate_range("2026-11-02", periods=len(counts)).strftime("%Y-%m-%d")
+        data = {f"S{i}": [i < c for c in counts] for i in range(n_syms)}
+        return pd.DataFrame(data, index=pd.Index(dates))
+
+    def test_normal_day_is_kept(self):
+        self.assertIsNone(B.incomplete_last_day(self.real([100, 99, 100, 100, 99, 100, 99, 100])))
+
+    def test_slightly_fewer_stocks_is_still_normal(self):
+        self.assertIsNone(B.incomplete_last_day(self.real([100, 100, 100, 100, 100, 100, 96])))  # 96%
+
+    def test_half_filled_last_day_is_held_back(self):
+        r = B.incomplete_last_day(self.real([100, 100, 100, 100, 100, 100, 55]))
+        self.assertEqual((r["have"], r["expected"]), (55, 100))
+        self.assertEqual(r["date"], "2026-11-10")
+        self.assertAlmostEqual(r["ratio"], 0.55)
+
+    def test_boundary_is_95_percent(self):
+        self.assertIsNone(B.incomplete_last_day(self.real([100] * 6 + [95])))
+        self.assertIsNotNone(B.incomplete_last_day(self.real([100] * 6 + [94])))
+
+    def test_a_single_odd_earlier_day_does_not_shift_the_baseline(self):
+        # 前の数日のうち1日だけ少なくても、中央値で見るので最終日の判定はぶれない
+        self.assertIsNone(B.incomplete_last_day(self.real([100, 100, 60, 100, 100, 100, 100])))
+
+    def test_too_short_history_is_ignored(self):
+        self.assertIsNone(B.incomplete_last_day(self.real([100, 10, 10])))
+
+
 class Divergence(unittest.TestCase):
     def series(self, idx_vals, net_vals):
         d = pd.Index(pd.bdate_range("2025-01-01", periods=len(idx_vals)).strftime("%Y-%m-%d"))

@@ -262,6 +262,36 @@ class RunEndToEnd(unittest.TestCase):
         self.assertNotIn("ZSPA", [x[0] for x in p["highs"] + p["lows"]])
         self.assertEqual(p["industries"]["rows"][0]["sector"] in ("テクノロジー", "ヘルスケア"), True)
 
+    def blank_last_close(self, dl, keep):
+        """最終日の終値を、keep(番号) が False の銘柄だけ空にする（取得元がまだ入れ終えていない状態）。"""
+        def wrapped(chunk, years):
+            data = dl(chunk, years)
+            for s in chunk:
+                if not keep(int(s[1:])):
+                    data.loc[data.index[-1], (s, "Close")] = np.nan
+            return data
+        return wrapped
+
+    def test_half_filled_last_day_is_not_used_and_is_reported(self):
+        get, dl, idx, syms = make_world()
+        slow = self.blank_last_close(dl, lambda i: i % 10 >= 7)  # 7割の銘柄で最終日の値がまだない
+        logs = []
+        payload = UB.run(self.cfg, self.now, downloader=slow, get=get, index_fetcher=idx, sleep=0, log=logs.append)
+        full = UB.run(self.cfg, self.now, downloader=dl, get=get, index_fetcher=idx, sleep=0, log=lambda m: None)
+        hb = payload["meta"]["held_back"]
+        self.assertEqual(hb["date"], full["asof"])
+        self.assertEqual(payload["asof"], full["series"]["dates"][-2])  # 前日までで集計する
+        self.assertLess(hb["ratio"], 0.5)
+        self.assertIsNone(full["meta"]["held_back"])
+        self.assertTrue(any("反映待ち" in m for m in logs))
+        json.dumps(payload, allow_nan=False)  # 空の値が残っていない
+
+    def test_one_missing_stock_does_not_hold_the_day_back(self):
+        get, dl, idx, syms = make_world()
+        one = self.blank_last_close(dl, lambda i: i != 5)
+        payload = UB.run(self.cfg, self.now, downloader=one, get=get, index_fetcher=idx, sleep=0, log=lambda m: None)
+        self.assertIsNone(payload["meta"]["held_back"])
+
     def test_too_few_prices_is_error_not_silent_garbage(self):
         get, dl, idx, syms = make_world()
         with self.assertRaises(RuntimeError) as cm:
